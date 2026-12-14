@@ -2679,7 +2679,7 @@ namespace TraditionalRWR
             { "Aryx_PropAttacker1", 0 },    // OA-27 Cavalier
             { "Aryx_F22E_StrikeRaptor", 3 }, // F-22E Strike Raptor
             { "1509_palafighter1", 2 },     // KR-33 Agni
-            { "AH31_Kukri", 2 },             // AH-31 Kukri (no radar)
+            { "AH31_Kukri", 2 },             // AH-31 Kukri
             { "SuperBuccaneerS1A_Local", 1 }, // SB-3 Super Buccaneer
             { "P220Primrose", 3 },            // P220 Primrose
             { "PB22Trident", 1 },             // PB-22 Trident
@@ -5090,7 +5090,7 @@ namespace TraditionalRWR
             { "KR-67", "K67" },  // Ifrit
 
             // Blueprinter addon aircraft (jsonKey-keyed). MiG-15/RAH-72
-            // /AH-31 omitted for lack of radar
+            // omitted for lack of radar
             { "Aryx_LightFighter1", "F99" },       // F-99 Shrike
             { "Aryx_F16M_KingViper", "F16" },      // F-16M King Viper
             { "P_Trisurface1", "FS3" },            // FS-3 Ternion
@@ -5098,6 +5098,7 @@ namespace TraditionalRWR
             { "Aryx_Interceptor1", "F41" },        // FS-41 Eclipse
             { "Aryx_F22E_StrikeRaptor", "F22" },   // F-22E Strike Raptor
             { "1509_palafighter1", "K33" },        // KR-33 Agni
+            { "AH31_Kukri", "H31" },               // AH-31 Kukri
             { "SuperBuccaneerS1A_Local", "SB3" },  // SB-3 Super Buccaneer
             { "P220Primrose", "220" },             // P220 Primrose
             { "PB22Trident", "P22" },              // PB-22 Trident
@@ -5364,6 +5365,7 @@ namespace TraditionalRWR
             { "Aryx_Interceptor1", "???" },    // FS-41 Eclipse
             { "Aryx_F22E_StrikeRaptor", "F+" }, // F-22E Strike Raptor
             { "1509_palafighter1", "F" },      // KR-33 Agni
+            { "AH31_Kukri", "H" },             // AH-31 Kukri
             { "SuperBuccaneerS1A_Local", "B"}, // SB-3 Super Buccaneer
             { "P220Primrose", "P" },           // P220 Primrose
             { "PB22Trident", "B" },            // PB-22 Trident
@@ -5410,7 +5412,7 @@ namespace TraditionalRWR
             { "FS-12", "F12" },  // Revoker
             { "KR-67", "K67" },  // Ifrit
 
-            // Blueprinter addon aircraft. MiG-15/RAH-72/AH-31 omitted
+            // Blueprinter addon aircraft. MiG-15/RAH-72
             // -- no radar, never appear as contacts.
             { "Aryx_LightFighter1", "F99" },       // F-99 Shrike
             { "Aryx_F16M_KingViper", "F16" },      // F-16M King Viper
@@ -5419,6 +5421,7 @@ namespace TraditionalRWR
             { "Aryx_Interceptor1", "UNK" },        // FS-41 Eclipse
             { "Aryx_F22E_StrikeRaptor", "F22" },   // F-22E Strike Raptor
             { "1509_palafighter1", "K33" },        // KR-33 Agni
+            { "AH31_Kukri", "H31" },                // AH-31 Kukri 
             { "SuperBuccaneerS1A_Local", "SB3" },  // SB-3 Super Buccaneer
             { "P220Primrose", "220" },             // P220 Primrose
             { "PB22Trident", "P22" },              // PB-22 Trident
