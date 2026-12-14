@@ -2679,6 +2679,13 @@ namespace TraditionalRWR
             { "Aryx_PropAttacker1", 0 },    // OA-27 Cavalier
             { "Aryx_F22E_StrikeRaptor", 3 }, // F-22E Strike Raptor
             { "1509_palafighter1", 2 },     // KR-33 Agni
+            { "AH31_Kukri", 2 },             // AH-31 Kukri (no radar)
+            { "SuperBuccaneerS1A_Local", 1 }, // SB-3 Super Buccaneer
+            { "P220Primrose", 3 },            // P220 Primrose
+            { "PB22Trident", 1 },             // PB-22 Trident
+            { "MiG21K", 0 },                  // MiG-21K Koshchei
+            { "kestrel", 2 },                 // FQ-106 Kestrel
+            { "F4E_Phantom", 1 },              // F-4E Phantom
 
             // Playable Ships addon -- makes ship classes flyable, so they're
             // technically Aircraft here and need their own quality entries
@@ -3874,6 +3881,7 @@ namespace TraditionalRWR
             { "AAM4", "36" }, // AAM-36 Scimitar
             { "AAM2", "29" }, // AAM-29 Scythe
             { "Aryx_Missile_AAM45", "45" }, // AAM-45 Sabre (FS-41 Eclipse)
+            { "R6", "R6" },    // R6 Longsword (Expansion 2082)
         };
 
         private static string GetMissileDesignation(Missile missile)
@@ -5082,14 +5090,21 @@ namespace TraditionalRWR
             { "KR-67", "K67" },  // Ifrit
 
             // Blueprinter addon aircraft (jsonKey-keyed). MiG-15/RAH-72
-            // Knockout omitted -- no radar, never appear as contacts.
-            { "Aryx_LightFighter1", "F99" },   // F-99 Shrike
-            { "Aryx_F16M_KingViper", "F16" },  // F-16M King Viper
-            { "P_Trisurface1", "FS3" },        // FS-3 Ternion
-            { "Aryx_CargoPlane1", "260" },     // MC-260 Chimera
-            { "Aryx_Interceptor1", "F41" },    // FS-41 Eclipse
-            { "Aryx_F22E_StrikeRaptor", "F22" }, // F-22E Strike Raptor
-            { "1509_palafighter1", "K33" },    // KR-33 Agni
+            // /AH-31 omitted for lack of radar
+            { "Aryx_LightFighter1", "F99" },       // F-99 Shrike
+            { "Aryx_F16M_KingViper", "F16" },      // F-16M King Viper
+            { "P_Trisurface1", "FS3" },            // FS-3 Ternion
+            { "Aryx_CargoPlane1", "260" },         // MC-260 Chimera
+            { "Aryx_Interceptor1", "F41" },        // FS-41 Eclipse
+            { "Aryx_F22E_StrikeRaptor", "F22" },   // F-22E Strike Raptor
+            { "1509_palafighter1", "K33" },        // KR-33 Agni
+            { "SuperBuccaneerS1A_Local", "SB3" },  // SB-3 Super Buccaneer
+            { "P220Primrose", "220" },             // P220 Primrose
+            { "PB22Trident", "P22" },              // PB-22 Trident
+            { "MiG21K", "M21" },                   // MiG-21K Koshchei
+            { "kestrel", "106" },                  // FQ-106 Kestrel
+            { "F4E_Phantom", "F4E" },              // F-4E Phantom
+
         };
 
         // Ship classes all share the generic code "SHP" (or "PB"), so those
@@ -5112,6 +5127,17 @@ namespace TraditionalRWR
             { "Aryx_HeavyFrigate1", "FFG" },        // Ironside Class Frigate
             { "Aryx_Supercarrier1", "CVN" },        // Penumbra Class Supercarrier (FS-41 bundle)
             { "Aryx_MissileFrigate_Styx", "PG" },   // Styx Class Missile Cutter
+
+            // Expansion 2082 (ex QOL Mod)
+            { "P_SuperCarrier1", "CVN" },           // Aethel Class Carrier
+            { "P_Cruiser1", "CG" },                 // Atrox Class Cruiser
+            { "P_Ekranoplan1", "GEV" },             // Kairos Class Ekranoplan (Ground Effect Vehicle)
+            { "P_Corvette1", "FS" },                // Mohawk Class Corvette
+
+            // Phoenix's Ship Expansion
+            { "1509_Battleship1", "BBG" },           // Destrier Class Battleship
+            { "1509_Battleship1_N" "BBG" },          // Destrier Class Battleship (Nuclear-Tipped Shells)
+            { "1509_Frigate2" "FFG"},                // Rayleigh Class Frigate
 
             // Playable Ships addon -- same code as the vanilla class each
             // one is equivalent to. LandingKraft omitted, same reasoning as
@@ -5149,6 +5175,15 @@ namespace TraditionalRWR
             { "Aryx_HeavyFrigate1", "IRN" },        // Ironside Class Frigate
             { "Aryx_Supercarrier1", "PNU" },        // Penumbra Class Supercarrier (FS-41 bundle)
             { "Aryx_MissileFrigate_Styx", "STX" },  // Styx Class Missile Cutter
+
+            { "P_SuperCarrier1", "AET" },           // Aethel Class Carrier
+            { "P_Cruiser1", "ATX" },                 // Atrox Class Cruiser
+            { "P_Ekranoplan1", "KAI" },             // Kairos Class Ekranoplan (Ground Effect Vehicle)
+            { "P_Corvette1", "MHK" },                // Mohawk Class Corvette
+
+            { "1509_Battleship1", "DST" },           // Destrier Class Battleship
+            { "1509_Battleship1_N" "DSN" },          // Destrier Class Battleship (Nuclear-Tipped Shells)
+            { "1509_Frigate2" "RAY"},                // Rayleigh Class Frigate
 
             { "SmallKarrier", "CSR" },        // Cursor-class equivalent
             { "PatrolBote", "PB" },
@@ -5262,6 +5297,8 @@ namespace TraditionalRWR
             { "Aryx_F16M_KingViper", true },    // F-16M King Viper
             { "Aryx_F22E_StrikeRaptor", true }, // F-22E Strike Raptor
             { "1509_palafighter1", true },      // KR-33 Agni
+            { "kestrel", true },                 // FQ-106 Kestrel
+            
         };
 
         private static bool IsFighterAircraft(Unit emitter)
@@ -5327,6 +5364,12 @@ namespace TraditionalRWR
             { "Aryx_Interceptor1", "???" },    // FS-41 Eclipse
             { "Aryx_F22E_StrikeRaptor", "F+" }, // F-22E Strike Raptor
             { "1509_palafighter1", "F" },      // KR-33 Agni
+            { "SuperBuccaneerS1A_Local", "B"}, // SB-3 Super Buccaneer
+            { "P220Primrose", "P" },           // P220 Primrose
+            { "PB22Trident", "B" },            // PB-22 Trident
+            { "MiG21K", "F" },                 // MiG-21K Koshchei
+            { "kestrel", "???" },              // FQ-106 Kestrel
+            { "F4E_Phantom", "F" },            // F-4E Phantom
         };
 
         private string GetRank0Designation(Unit emitter)
@@ -5367,15 +5410,21 @@ namespace TraditionalRWR
             { "FS-12", "F12" },  // Revoker
             { "KR-67", "K67" },  // Ifrit
 
-            // Blueprinter addon aircraft. MiG-15/RAH-72 Knockout omitted
+            // Blueprinter addon aircraft. MiG-15/RAH-72/AH-31 omitted
             // -- no radar, never appear as contacts.
-            { "Aryx_LightFighter1", "F99" },   // F-99 Shrike
-            { "Aryx_F16M_KingViper", "F16" },  // F-16M King Viper
-            { "P_Trisurface1", "FS3" },        // FS-3 Ternion
-            { "Aryx_CargoPlane1", "260" },     // MC-260 Chimera
-            { "Aryx_Interceptor1", "UNK" },    // FS-41 Eclipse
-            { "Aryx_F22E_StrikeRaptor", "F22" }, // F-22E Strike Raptor
-            { "1509_palafighter1", "K33" },    // KR-33 Agni
+            { "Aryx_LightFighter1", "F99" },       // F-99 Shrike
+            { "Aryx_F16M_KingViper", "F16" },      // F-16M King Viper
+            { "P_Trisurface1", "FS3" },            // FS-3 Ternion
+            { "Aryx_CargoPlane1", "260" },         // MC-260 Chimera
+            { "Aryx_Interceptor1", "UNK" },        // FS-41 Eclipse
+            { "Aryx_F22E_StrikeRaptor", "F22" },   // F-22E Strike Raptor
+            { "1509_palafighter1", "K33" },        // KR-33 Agni
+            { "SuperBuccaneerS1A_Local", "SB3" },  // SB-3 Super Buccaneer
+            { "P220Primrose", "220" },             // P220 Primrose
+            { "PB22Trident", "P22" },              // PB-22 Trident
+            { "MiG21K", "M21" },                   // MiG-21K Koshchei
+            { "kestrel", "UNK" },                  // FQ-106 Kestrel
+            { "F4E_Phantom", "F4E" },              // F-4E Phantom
         };
 
         private static readonly Dictionary<string, string> Rank1GroundCodeOverrides = new Dictionary<string, string>
