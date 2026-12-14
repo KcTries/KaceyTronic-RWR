@@ -462,6 +462,13 @@ namespace TraditionalRWR
             // its own "Show advanced settings" toggle) -- most users don't
             // have these mods installed and shouldn't see rows for planes
             // they don't have.
+            BindAIrcraftRwrQualityOverride(perAircraftSection, "FQ-106 Kestrel", "kestrel", "Mod by Nikkorapp, ErrorByte, and kingwixly.", isAdvanced: true, order: 17);
+            BindAIrcraftRwrQualityOverride(perAircraftSection, "F-4E Phantom", "F4E_Phantom", "Mod by mon22144 (molly), bohmerang, and NURD.", isAdvanced: true, order: 16); 
+            BindAIrcraftRwrQualityOverride(perAircraftSection, "MiG-21K 'Koshchei'", "MiG21K", "Mod by KyleisRed and GryphusOne.", isAdvanced: true, order: 15);
+            BindAIrcraftRwrQualityOverride(perAircraftSection, "SB-3 Super Buccaneer", "SuperBUccaneerS1A_Local", "Mod by MangoHabanero99.", isAdvanced: true, order: 14);
+            BindAIrcraftRwrQualityOverride(perAircraftSection, "PB-22 Trident", "PB22Trident", "Mod by NicksSoftwareFun.", isAdvanced: true, order: 13);
+            BindAIrcraftRwrQualityOverride(perAircraftSection, "P220 Primrose", "P220Primrose", "Mod by NicksSoftwareFun.", isAdvanced: true, order: 12);
+            BindAIrcraftRwrQualityOverride(perAircraftSection, "AH-31 Kukri", "AH31_Kukri", "Mod by kingwixly and GryphusOne.", isAdvanced: true, order: 11);
             BindAircraftRwrQualityOverride(perAircraftSection, "F-16M King Viper", "Aryx_F16M_KingViper", "Mod by Aryx.", isAdvanced: true, order: 10);
             BindAircraftRwrQualityOverride(perAircraftSection, "F-22E Strike Raptor", "Aryx_F22E_StrikeRaptor", "Mod by Aryx.", isAdvanced: true, order: 9);
             BindAircraftRwrQualityOverride(perAircraftSection, "F-99 Shrike", "Aryx_LightFighter1", "Mod by Aryx.", isAdvanced: true, order: 8);
