@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace TraditionalRWR
 {
-    [BepInPlugin("pavehog727.traditionalrwr", "KaceyTronic-RWR", "1.5.0")]
+    [BepInPlugin("pavehog727.traditionalrwr", "KaceyTronic-RWR", "1.6.0")]
     public class Plugin : BaseUnityPlugin
     {
         private void Awake()
@@ -165,6 +165,42 @@ namespace TraditionalRWR
                 RwrScopeController.TieredThreatOrganizationEnabled = tieredThreatOrganization.Value;
             };
 
+            ConfigEntry<bool> customRwrFile = Config.Bind(
+                "General",
+                "Custom RWR File",
+                false,
+                "Reads custom_rwr.txt in the plugins folder, which lets you add RWR names, ranks and symbols for units this mod doesn't support (e.g. modded aircraft). Creates the file with a how-to guide if it's missing. Disabling this stops custom RWR entries from being read, and the file won't be re-generated if it goes missing.");
+            CustomRwr.Reload(customRwrFile.Value, Logger);
+            customRwrFile.SettingChanged += (sender, args) => CustomRwr.Reload(customRwrFile.Value, Logger);
+
+            // Dummy entry whose widget is a reload button (same CustomDrawer
+            // trick as the RWR Settings Guide banner). Named to sort right
+            // under "Custom RWR File" alphabetically.
+            Config.Bind(
+                "General",
+                "Custom RWR File - Reload",
+                false,
+                new ConfigDescription(
+                    "Re-reads custom_rwr.txt so edits apply without restarting the game. Only works while Custom RWR File is on.",
+                    null,
+                    new ConfigurationManagerAttributes
+                    {
+                        HideDefaultButton = true,
+                        CustomDrawer = entry =>
+                        {
+                            GUILayout.BeginHorizontal();
+                            bool wasEnabled = GUI.enabled;
+                            GUI.enabled = wasEnabled && customRwrFile.Value;
+                            if (GUILayout.Button("Reload", GUILayout.ExpandWidth(false)))
+                            {
+                                CustomRwr.Reload(customRwrFile.Value, Logger);
+                            }
+                            GUI.enabled = wasEnabled;
+                            GUILayout.Label(CustomRwr.LastStatus);
+                            GUILayout.EndHorizontal();
+                        },
+                    }));
+
             BindRwrQualityOverrides();
             BindAppearanceSettings();
             BindPositionSettings();
@@ -179,7 +215,7 @@ namespace TraditionalRWR
 
             gameObject.AddComponent<RwrScopeController>();
 
-            Logger.LogInfo($"KaceyTronic-RWR 1.5.0 loaded — scope overlay created, max range {maxRangeKm.Value}km.");
+            Logger.LogInfo($"KaceyTronic-RWR 1.6.0 loaded — scope overlay created, max range {maxRangeKm.Value}km.");
         }
 
         // ConfigManager sorts entries alphabetically within a section
@@ -194,6 +230,8 @@ namespace TraditionalRWR
         private const int OrderNotchPrimaryColor = 20;
         private const int OrderNotchSecondaryColor = 10;
         private const int OrderOpacity = 0;
+        private const int OrderPhosphorGlow = -10;
+        private const int OrderPhosphorGlowIntensity = -20;
 
         private void BindAppearanceSettings()
         {
@@ -257,6 +295,36 @@ namespace TraditionalRWR
                     new ConfigurationManagerAttributes { Order = OrderOpacity }));
             RwrScopeController.ThemeOpacity = opacity.Value;
             opacity.SettingChanged += (sender, args) => RwrScopeController.ThemeOpacity = opacity.Value;
+
+            ConfigEntry<bool> phosphorGlow = Config.Bind(
+                section,
+                "Phosphor Glow",
+                true,
+                new ConfigDescription(
+                    "Soft phosphor glow around everything on the scope and billboard, like the new HUD.",
+                    null,
+                    new ConfigurationManagerAttributes { Order = OrderPhosphorGlow }));
+            PhosphorGlow.Enabled = phosphorGlow.Value;
+            phosphorGlow.SettingChanged += (sender, args) =>
+            {
+                PhosphorGlow.Enabled = phosphorGlow.Value;
+                PhosphorGlow.SettingsVersion++;
+            };
+
+            ConfigEntry<float> phosphorGlowIntensity = Config.Bind(
+                section,
+                "Phosphor Glow Intensity",
+                1f,
+                new ConfigDescription(
+                    "How strong the phosphor glow is. 1.0 is the default.",
+                    new AcceptableValueRange<float>(0f, 2f),
+                    new ConfigurationManagerAttributes { Order = OrderPhosphorGlowIntensity }));
+            PhosphorGlow.Intensity = phosphorGlowIntensity.Value;
+            phosphorGlowIntensity.SettingChanged += (sender, args) =>
+            {
+                PhosphorGlow.Intensity = phosphorGlowIntensity.Value;
+                PhosphorGlow.SettingsVersion++;
+            };
         }
 
         // Color pickers all share this shape: bind, apply the picked RGB
@@ -443,15 +511,17 @@ namespace TraditionalRWR
             // at the bottom instead of interleaving alphabetically; values
             // are just assigned in alphabetical order within each group to
             // match what ConfigManager would show by default anyway.
-            BindAircraftRwrQualityOverride(perAircraftSection, "Alkyon (AB-4)", "AB-4", order: 113);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Brawler (A-19)", "A-19", order: 112);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Chicane (SAH-46)", "SAH-46", order: 111);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Compass (T/A-30)", "T/A-30", order: 110);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Cricket (CI-22)", "CI-22", order: 109);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Darkreach (SFB-81)", "SFB-81", order: 108);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Ibis (UH-90)", "UH-90", order: 107);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Ifrit (KR-67)", "KR-67", order: 106);
-            BindAircraftRwrQualityOverride(perAircraftSection, "Medusa (EW-25)", "EW-25", order: 105);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Alkyon (AB-4)", "AB-4", order: 115);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Brawler (A-19)", "A-19", order: 114);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Chicane (SAH-46)", "SAH-46", order: 113);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Compass (T/A-30)", "T/A-30", order: 112);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Cricket (CI-22)", "CI-22", order: 111);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Darkreach (SFB-81)", "SFB-81", order: 110);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Hammerhead (Q-4D)", "Q-4D", order: 109);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Ibis (UH-90)", "UH-90", order: 108);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Ifrit (KR-67)", "KR-67", order: 107);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Medusa (EW-25)", "EW-25", order: 106);
+            BindAircraftRwrQualityOverride(perAircraftSection, "Mercator (C-75)", "C-75", order: 105);
             BindAircraftRwrQualityOverride(perAircraftSection, "Revoker (FS-12)", "FS-12", order: 104);
             BindAircraftRwrQualityOverride(perAircraftSection, "Tarantula (VL-49)", "VL-49", order: 103);
             BindAircraftRwrQualityOverride(perAircraftSection, "Vagrant (VT-7)", "VT-7", order: 102);

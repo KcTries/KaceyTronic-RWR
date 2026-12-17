@@ -1,5 +1,26 @@
 # KaceyTronic-RWR Changelog
 
+# KaceyTronic RWR 1.6.0
+## The Merc-head update
+
+* Added
+   * Support for the C-75 Mercator (Rank 4 RWR)
+      * Only has a radar when in AWACS config, shows as AEW on Rank 0 and C75 on every other rank
+   * Support for the Q-4D Hammerhead (Rank 1 RWR)
+   * Custom RWR entry support
+      * Found in configmanager, turn the option on to generate the file in your plugins folder. There's a short guide in it that tells you how to add your own aircraft. Useful for the seven trillion modded aircraft coming out that I cant keep up with!
+   * Support for Loadout-aware Contact Names. This isnt used yet, as I figured the C75 would have a integrated radar... but it doesnt. Will be used for the C-47 once it gets it's compat update.
+* Changed
+   * Drawings now use the phosphor glow that the new HUD uses
+   * You can configure how bright or dark you want it to be... or disable it completely. 
+   * Rebalanced the FA-18 sound pack as it was stupid loud compared to the other packs (sorry this took so long lmao)
+* Performance
+   * Updated how notch/jamming/incoming missile lines are drawn to save performance
+   * Changed how sprites are cached 
+* Fixed
+   * Rank 0 audio being silly
+   * War Thunder sound pack being weird when you changed soundpacks.
+
 ## 1.5.0 (2026-10-04)
 
 ### Added

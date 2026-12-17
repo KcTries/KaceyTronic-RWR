@@ -255,6 +255,7 @@ namespace TraditionalRWR
                             RefreshAllLabelFonts();
                         }
                         EnsureSubscribed();
+                        UpdatePowerState();
                         EnsureMissileWarningSubscribed();
                         UpdateContacts();
                         UpdateArhMissileContacts();
@@ -268,6 +269,7 @@ namespace TraditionalRWR
                         UpdateJamLineOfBearing();
                         UpdateSplashScreen();
                         UpdateThemedStaticElements();
+                        UpdatePhosphorGlow();
                         UpdateScopePosition();
                         UpdateWarningPanelPosition();
                         return;
@@ -342,9 +344,8 @@ namespace TraditionalRWR
 
         // Rank 4: dotted line from center to the ring, plus a small bar at
         // the ring, toward anything locking the player or any inbound
-        // missile. Flashes yellow/orange. PERF: rebuilt from scratch every
-        // frame rather than pooled -- cheap only because the threat count
-        // is always small; revisit if that stops being true.
+        // missile. Flashes yellow/orange. Redrawn every frame from a
+        // SegmentPool.
         private const float Rank4NotchLineLength = ScopeDiameter / 2f;
         private const float Rank4NotchLineThickness = 1.5f;
         private const float Rank4NotchDashLength = 4f;
@@ -356,8 +357,8 @@ namespace TraditionalRWR
         private static Color Rank4NotchColorOrange => WithOpacity(new Color(NotchSecondaryColor.r, NotchSecondaryColor.g, NotchSecondaryColor.b, 0.95f));
 
         // Rank 3+ while jammed: thick dotted line to the jammer, ending in
-        // an X on the ring. No flash. PERF: rebuilt every frame like the
-        // other dynamic overlays -- fine at the small dash counts involved.
+        // an X on the ring. No flash. Redrawn every frame from a
+        // SegmentPool.
         private const float JamLobLineLength = ScopeDiameter / 2f;
         private const float JamLobLineThickness = 3f;
         private const float JamLobDashLength = 6f;
@@ -502,21 +503,18 @@ namespace TraditionalRWR
         private Text _boltstrikeLabel;
         private float _boltstrikeLastPing = float.NegativeInfinity;
         // One shared arc sprite per ring (spans division 0's own slice),
-        // reused across all instances of that ring via rotation -- same
-        // sprite-reuse reasoning as the other cached shapes further down.
-        // Rank 0 (4-way, 90 degrees/division) and Rank 4 (8-way, 45
-        // degrees/division) need their own sprite each -- the arc's shape
+        // reused across all instances of that ring via rotation. Rank 0
+        // (4-way, 90 degrees/division) and Rank 4 (8-way, 45
+        // degrees/division) get different sprites -- the arc's shape
         // itself differs, not just how many times it's rotated around.
-        private Sprite _rank0IrArcSprite;
         private readonly Image[] _rank0IrArcImages = new Image[4];
-        private Sprite _rank4IrArcSprite;
         private readonly Image[] _rank4IrArcImages = new Image[8];
         private RectTransform _rank4IrOverlayRoot;
         private readonly List<Image> _rank2TickImages = new List<Image>();
         private RectTransform _rank4NotchOverlayRoot;
-        private readonly List<GameObject> _rank4NotchLines = new List<GameObject>();
+        private readonly SegmentPool _rank4NotchPool = new SegmentPool("Rank4NotchSegment");
         private RectTransform _jamLobOverlayRoot;
-        private readonly List<GameObject> _jamLobLines = new List<GameObject>();
+        private readonly SegmentPool _jamLobPool = new SegmentPool("JamLobSegment");
         // Every dynamic contact (real, ARH missile, jam ghost) parents here
         // instead of directly under _scopeRoot, so the whole layer can be
         // hidden in one shot (e.g. during the splash).
@@ -635,40 +633,51 @@ namespace TraditionalRWR
 
             _scopeRoot = BuildScopeRoot(canvasTransform);
             BuildBackground(_scopeRoot);
+            // Everything but the background lives under this, so the whole
+            // display can be blanked with one alpha while the aircraft is
+            // still waiting on the game's own cold-start boot (see
+            // UpdatePowerState).
+            _scopeContentRoot = BuildOverlayRoot(_scopeRoot, "Content");
+            _scopeContentGroup = _scopeContentRoot.gameObject.AddComponent<CanvasGroup>();
+            _scopeContentGroup.alpha = _poweredOff ? 0f : 1f;
             BuildWarningPanel(canvasTransform);
             BuildCompactBillboard(canvasTransform);
 
-            _normalOverlayRoot = BuildOverlayRoot(_scopeRoot, "NormalOverlay");
+            _normalOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "NormalOverlay");
             _normalRingImage = BuildRing(_normalOverlayRoot, NormalRingThickness);
             _normalInnerElements = BuildOverlayRoot(_normalOverlayRoot, "NormalInnerElements");
             _normalHalfRingImage = BuildHalfRangeRing(_normalInnerElements, NormalHalfRingThickness);
             (_normalReticleHorizontalImage, _normalReticleVerticalImage) = BuildPlaneIcon(_normalInnerElements);
 
-            _rank0OverlayRoot = BuildOverlayRoot(_scopeRoot, "Rank0Overlay");
+            _rank0OverlayRoot = BuildOverlayRoot(_scopeContentRoot, "Rank0Overlay");
             _rank0RingImage = BuildRing(_rank0OverlayRoot, Rank0RingThickness);
             _rank0InnerElements = BuildOverlayRoot(_rank0OverlayRoot, "Rank0InnerElements");
             _rank0HalfRingImage = BuildHalfRangeRing(_rank0InnerElements, Rank0RingThickness);
             (_rank0CrossHorizontalImage, _rank0CrossVerticalImage) = BuildFullCross(_rank0InnerElements);
-            BuildIrWarningRing(_rank0OverlayRoot, ref _rank0IrArcSprite, _rank0IrArcImages, "Rank0IrArc");
+            BuildIrWarningRing(_rank0OverlayRoot, _rank0IrArcImages, "Rank0IrArc");
             BuildRank0CornerIndicators(_rank0OverlayRoot);
 
-            _rank2TicksOverlayRoot = BuildOverlayRoot(_scopeRoot, "Rank2TicksOverlay");
+            _rank2TicksOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "Rank2TicksOverlay");
             BuildRank2Ticks(_rank2TicksOverlayRoot);
 
-            // Rank 4 lines are built dynamically each frame, not here --
-            // this is just the container they get parented under.
-            _rank4NotchOverlayRoot = BuildOverlayRoot(_scopeRoot, "Rank4NotchOverlay");
+            // Rank 4 lines are drawn each frame, not here -- this is just
+            // the container they get parented under.
+            _rank4NotchOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "Rank4NotchOverlay");
 
-            _rank4IrOverlayRoot = BuildOverlayRoot(_scopeRoot, "Rank4IrOverlay");
-            BuildIrWarningRing(_rank4IrOverlayRoot, ref _rank4IrArcSprite, _rank4IrArcImages, "Rank4IrArc");
+            _rank4IrOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "Rank4IrOverlay");
+            BuildIrWarningRing(_rank4IrOverlayRoot, _rank4IrArcImages, "Rank4IrArc");
 
-            // Also built dynamically each frame, not here -- just its container.
-            _jamLobOverlayRoot = BuildOverlayRoot(_scopeRoot, "JamLobOverlay");
+            // Also drawn each frame, not here -- just its container.
+            _jamLobOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "JamLobOverlay");
 
-            _contactsOverlayRoot = BuildOverlayRoot(_scopeRoot, "ContactsOverlay");
+            _contactsOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "ContactsOverlay");
             _priorityDiamondImage = BuildPriorityDiamond(_contactsOverlayRoot);
+            // Right after the contacts layer, so the ARH missile lines
+            // (drawn each frame, see _arhLinePool) draw on top of every
+            // contact.
+            _arhLineOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "ArhLineOverlay");
 
-            _splashOverlayRoot = BuildOverlayRoot(_scopeRoot, "SplashOverlay");
+            _splashOverlayRoot = BuildOverlayRoot(_scopeContentRoot, "SplashOverlay");
             BuildSplashScreen(_splashOverlayRoot);
             SetSplashVisible(false);
 
@@ -692,6 +701,8 @@ namespace TraditionalRWR
                 rect.localRotation = Quaternion.Euler(0f, 0f, -bearing);
 
                 Image image = tickObject.GetComponent<Image>();
+                // Same cold-start treatment as the outer ring (see BuildRing).
+                tickObject.AddComponent<CanvasGroup>().ignoreParentGroups = true;
                 image.color = Themed(0.8f);
                 image.raycastTarget = false;
                 _rank2TickImages.Add(image);
@@ -739,6 +750,10 @@ namespace TraditionalRWR
         // Rings/reticle/ticks are built once and never touched again
         // elsewhere, so retint them here each frame -- otherwise a live
         // color/opacity change wouldn't show up until the next respawn.
+        // Outer ring (and Rank 2's ticks) read as an unlit (black) bezel while the RWR is dark
+        // during a cold start, and lights up when our boot begins.
+        private Color OuterRingColor => _poweredOff ? WarningLightOffColor : Themed(0.8f);
+
         private void UpdateThemedStaticElements()
         {
             if (_backgroundImage != null)
@@ -747,7 +762,7 @@ namespace TraditionalRWR
             }
             if (_normalRingImage != null)
             {
-                _normalRingImage.color = Themed(0.8f);
+                _normalRingImage.color = OuterRingColor;
             }
             if (_normalHalfRingImage != null)
             {
@@ -763,7 +778,7 @@ namespace TraditionalRWR
             }
             if (_rank0RingImage != null)
             {
-                _rank0RingImage.color = Themed(0.8f);
+                _rank0RingImage.color = OuterRingColor;
             }
             if (_rank0HalfRingImage != null)
             {
@@ -781,7 +796,7 @@ namespace TraditionalRWR
             {
                 if (tick != null)
                 {
-                    tick.color = Themed(0.8f);
+                    tick.color = OuterRingColor;
                 }
             }
             // Not colored here -- UpdatePriorityDiamond() now sets its color
@@ -938,14 +953,18 @@ namespace TraditionalRWR
             _splashStatusText.text = string.Join("\n", _splashStatusLines, 0, linesToShow);
         }
 
-        // Also covers the Rank 4 notch line and jamming line-of-bearing --
-        // both run full-radius from center to the ring, so they'd cross
-        // straight through the splash text if left showing.
+        // Also covers the Rank 4 notch line, jamming line-of-bearing and
+        // ARH missile lines -- they all run out from center, so they'd
+        // cross straight through the splash text if left showing.
         private void SetContactsVisible(bool visible)
         {
             if (_contactsOverlayRoot != null)
             {
                 _contactsOverlayRoot.gameObject.SetActive(visible);
+            }
+            if (_arhLineOverlayRoot != null)
+            {
+                _arhLineOverlayRoot.gameObject.SetActive(visible);
             }
             if (_rank4NotchOverlayRoot != null)
             {
@@ -1017,7 +1036,7 @@ namespace TraditionalRWR
 
         // Base color/alpha before ThemeOpacity is applied -- was previously
         // baked straight into the sprite's own texture (see
-        // CreateRoundedRectSprite's fillColor param), which is why the
+        // GenerateRoundedRectSprite's fillColor param), which is why the
         // opacity slider never touched it: every other shape here (rings,
         // reticle, diamond) bakes a plain white mask and drives its actual
         // color through Image.color instead, which is the only thing
@@ -1176,7 +1195,7 @@ namespace TraditionalRWR
 
         private const float HiLoDiagonalThickness = 2f;
         // How far each border half pulls back from the diagonal centerline
-        // -- see CreateHiLoBorderHalfSprite.
+        // -- see GenerateHiLoBorderHalfSprite.
         private const float HiLoGapMargin = 3f;
         // Quarter-offset into each triangular half so the label sits
         // roughly centered in its own half rather than the shared box center.
@@ -1194,7 +1213,7 @@ namespace TraditionalRWR
         private const float EyeOutlineHeight = 38f;
         private const float EyeOutlineThickness = 4f;
         // Half-width of the notch cut into the eye outline at its leftmost
-        // and rightmost points (see CreateEyeOutlineSprite) -- purely
+        // and rightmost points (see GenerateEyeOutlineSprite) -- purely
         // cosmetic, gives the ring an eye-shaped read instead of a plain oval.
         private const float EyeGapHalfAngleDegrees = 12f;
         private const float EyeIrisDiameter = 20f;
@@ -1323,7 +1342,7 @@ namespace TraditionalRWR
             // Diagonal runs top-left to bottom-right, splitting the box
             // into a top-right triangle (HI) and bottom-left triangle (LO)
             // -- each half gets its own border piece (see
-            // CreateHiLoBorderHalfSprite) so it can light up independently,
+            // GenerateHiLoBorderHalfSprite) so it can light up independently,
             // and its label nudged well clear of the diagonal into its half.
             _hiBorder = BuildHiLoBorderHalf(parent, "HiBorder", position, upperRightHalf: true);
             _loBorder = BuildHiLoBorderHalf(parent, "LoBorder", position, upperRightHalf: false);
@@ -1392,6 +1411,158 @@ namespace TraditionalRWR
                 _compactBillboardRoot.anchoredPosition = new Vector2(compensatedX, WarningPanelPositionY);
                 _compactBillboardRoot.localScale = new Vector3(scaleX, scaleY, 1f);
             }
+        }
+
+        // --- Power state (0.35 cold-start boot) -------------------------------
+        // Since 0.35, spawning landed in the cockpit runs the game's own boot
+        // sequence (BootHandler): systems sit dark until the first throttle
+        // input, which turns the engine on and plays the boot text. The RWR
+        // follows that -- blank scope (background only) and an all-black
+        // billboard until then, and our own boot (splash + billboard light
+        // test) starts at the same moment the game's does. Set by
+        // BootSequencePatch.
+        internal static Aircraft GameBootPendingAircraft;
+        internal static Aircraft GameBootStartedAircraft;
+
+        // How long a fresh spawn waits for BootHandler.Start to claim it
+        // before booting straight away (air spawns, external camera, etc.
+        // never get a game boot). Covers BootHandler.Start running a frame
+        // or two after we first see the new aircraft.
+        private const float PowerDecisionWindowSeconds = 0.25f;
+
+        private RectTransform _scopeContentRoot;
+        private CanvasGroup _scopeContentGroup;
+        private bool _poweredOff;
+        private bool _powerDecisionPending;
+        private float _powerDecisionDeadline;
+
+        private bool IsAwaitingGameBoot =>
+            BootHandler.IsBooting
+            && GameBootPendingAircraft == _playerAircraft
+            && GameBootStartedAircraft != _playerAircraft;
+
+        // Every fresh subscribe (spawn/respawn/aircraft swap): go dark first,
+        // then let UpdatePowerState decide whether to boot now or wait for
+        // the game's own boot.
+        // --- Phosphor glow ---------------------------------------------------
+        // Attaches PhosphorGlow to every graphic under the scope's content
+        // root (not the background panel). Swept on a timer rather than at
+        // each creation site, so pooled elements created mid-flight (contact
+        // groups, ARH/notch/jam lines) pick it up without touching every
+        // builder.
+        private const float GlowSweepIntervalSeconds = 0.25f;
+        private readonly List<Graphic> _glowScratch = new List<Graphic>(256);
+        private float _nextGlowSweepTime;
+        private int _appliedGlowSettingsVersion = -1;
+
+        private void UpdatePhosphorGlow()
+        {
+            if (_scopeContentRoot == null)
+            {
+                return;
+            }
+
+            bool settingsChanged = _appliedGlowSettingsVersion != PhosphorGlow.SettingsVersion;
+            if (!settingsChanged && Time.unscaledTime < _nextGlowSweepTime)
+            {
+                return;
+            }
+            _nextGlowSweepTime = Time.unscaledTime + GlowSweepIntervalSeconds;
+            _appliedGlowSettingsVersion = PhosphorGlow.SettingsVersion;
+
+            SweepGlow(_scopeContentRoot, settingsChanged);
+            // Billboards too (both layouts, whichever is showing), minus
+            // their background panels -- same as the scope's, which sits
+            // outside _scopeContentRoot.
+            SweepGlow(_warningPanelRoot, settingsChanged);
+            SweepGlow(_compactBillboardRoot, settingsChanged);
+        }
+
+        private void SweepGlow(RectTransform root, bool settingsChanged)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            root.GetComponentsInChildren(true, _glowScratch);
+            foreach (Graphic graphic in _glowScratch)
+            {
+                if (graphic == _warningPanelBackground || graphic == _compactBillboardBackground)
+                {
+                    continue;
+                }
+
+                if (!graphic.TryGetComponent(out PhosphorGlow _))
+                {
+                    // AddComponent dirties the mesh itself.
+                    graphic.gameObject.AddComponent<PhosphorGlow>();
+                }
+                else if (settingsChanged)
+                {
+                    graphic.SetVerticesDirty();
+                }
+            }
+            _glowScratch.Clear();
+        }
+
+        private void BeginPowerDecision()
+        {
+            PowerOff();
+            _powerDecisionPending = true;
+            _powerDecisionDeadline = Time.unscaledTime + PowerDecisionWindowSeconds;
+        }
+
+        private void UpdatePowerState()
+        {
+            if (!_poweredOff || _playerAircraft == null)
+            {
+                return;
+            }
+
+            if (IsAwaitingGameBoot)
+            {
+                // Claimed by the game's boot -- stay dark until throttle-up.
+                _powerDecisionPending = false;
+            }
+            else if (!_powerDecisionPending || Time.unscaledTime >= _powerDecisionDeadline)
+            {
+                // Either the game's boot just started (throttle-up), its
+                // BootHandler went away without one, or nothing claimed
+                // this spawn within the window.
+                PowerOn();
+                return;
+            }
+
+            // Billboard holds in its all-black first phase while dark.
+            _startupPhase = WarningPanelStartupPhase.Black;
+            _startupPhaseStartTime = Time.unscaledTime;
+        }
+
+        private void PowerOff()
+        {
+            _poweredOff = true;
+            _splashActive = false;
+            SetSplashVisible(false);
+            if (_scopeContentGroup != null)
+            {
+                _scopeContentGroup.alpha = 0f;
+            }
+            _startupPhase = WarningPanelStartupPhase.Black;
+            _startupPhaseStartTime = Time.unscaledTime;
+        }
+
+        private void PowerOn()
+        {
+            _poweredOff = false;
+            _powerDecisionPending = false;
+            if (_scopeContentGroup != null)
+            {
+                _scopeContentGroup.alpha = 1f;
+            }
+            ShowSplashScreen();
+            StartWarningPanelStartupSequence();
+            WriteDebug($"RWR powered on (game boot: {GameBootStartedAircraft == _playerAircraft}).");
         }
 
         private void StartWarningPanelStartupSequence()
@@ -1974,6 +2145,9 @@ namespace TraditionalRWR
             image.sprite = CreateRingSprite(ScopeDiameter, thickness);
             image.color = Themed(0.8f);
             image.raycastTarget = false;
+            // Stays visible (black, see OuterRingColor) through the cold-start
+            // blank, when the rest of _scopeContentRoot is faded out.
+            ringObject.AddComponent<CanvasGroup>().ignoreParentGroups = true;
             return image;
         }
 
@@ -2045,13 +2219,10 @@ namespace TraditionalRWR
         // bearings get turned into a Z euler angle in this file. All start
         // inactive; UpdateIrWarningRing() activates only the division(s)
         // an inbound IR missile currently occupies.
-        private void BuildIrWarningRing(RectTransform parent, ref Sprite cachedSprite, Image[] arcImages, string namePrefix)
+        private void BuildIrWarningRing(RectTransform parent, Image[] arcImages, string namePrefix)
         {
             int divisionCount = arcImages.Length;
-            if (cachedSprite == null)
-            {
-                cachedSprite = CreateArcSegmentSprite(Mathf.RoundToInt(IrRingDiameter), IrRingThickness, divisionCount);
-            }
+            Sprite arcSprite = CreateArcSegmentSprite(Mathf.RoundToInt(IrRingDiameter), IrRingThickness, divisionCount);
 
             float divisionSpan = 360f / divisionCount;
             for (int division = 0; division < divisionCount; division++)
@@ -2067,7 +2238,7 @@ namespace TraditionalRWR
                 rect.localRotation = Quaternion.Euler(0f, 0f, -divisionSpan * division);
 
                 Image image = arcObject.GetComponent<Image>();
-                image.sprite = cachedSprite;
+                image.sprite = arcSprite;
                 image.color = IrWarningColor;
                 image.raycastTarget = false;
                 arcObject.SetActive(false);
@@ -2122,7 +2293,61 @@ namespace TraditionalRWR
             return image;
         }
 
-        private static Sprite CreateRingSprite(int size, float thickness)
+        // Every sprite on the scope is a plain white shape (color comes from
+        // Image.color) generated pixel by pixel, a few hundred thousand
+        // SetPixel calls for the whole scope. The scope is rebuilt on every
+        // mission load and contact symbols are built per contact, so each
+        // distinct shape is generated once per game session and shared from
+        // here. Static, so nothing here is ever unloaded mid-session.
+        private static readonly Dictionary<string, Sprite> SpriteCache = new Dictionary<string, Sprite>();
+
+        private static Sprite CachedSprite(string key, Func<Sprite> generate)
+        {
+            if (!SpriteCache.TryGetValue(key, out Sprite sprite) || sprite == null)
+            {
+                sprite = generate();
+                SpriteCache[key] = sprite;
+            }
+            return sprite;
+        }
+
+        private static Sprite CreateRingSprite(int size, float thickness) =>
+            CachedSprite($"Ring {size} {thickness}", () => GenerateRingSprite(size, thickness));
+
+        private static Sprite CreateArcSegmentSprite(int size, float thickness, int divisionCount) =>
+            CachedSprite($"ArcSegment {size} {thickness} {divisionCount}", () => GenerateArcSegmentSprite(size, thickness, divisionCount));
+
+        private static Sprite CreateRoundedRectSprite(int width, int height, float cornerRadius, Color fillColor) =>
+            CachedSprite($"RoundedRect {width} {height} {cornerRadius} {fillColor}", () => GenerateRoundedRectSprite(width, height, cornerRadius, fillColor));
+
+        private static Sprite CreateRectFrameSprite(int width, int height, float cornerRadius, float thickness) =>
+            CachedSprite($"RectFrame {width} {height} {cornerRadius} {thickness}", () => GenerateRectFrameSprite(width, height, cornerRadius, thickness));
+
+        private static Sprite CreateHiLoDiagonalSprite(int width, int height, float thickness) =>
+            CachedSprite($"HiLoDiagonal {width} {height} {thickness}", () => GenerateHiLoDiagonalSprite(width, height, thickness));
+
+        private static Sprite CreateHiLoBorderHalfSprite(int width, int height, float cornerRadius, float thickness, bool upperRightHalf) =>
+            CachedSprite($"HiLoBorderHalf {width} {height} {cornerRadius} {thickness} {upperRightHalf}", () => GenerateHiLoBorderHalfSprite(width, height, cornerRadius, thickness, upperRightHalf));
+
+        private static Sprite CreateFilledCircleSprite(int diameter) =>
+            CachedSprite($"FilledCircle {diameter}", () => GenerateFilledCircleSprite(diameter));
+
+        private static Sprite CreateEyeOutlineSprite(int width, int height, float thickness, float gapHalfAngleDegrees) =>
+            CachedSprite($"EyeOutline {width} {height} {thickness} {gapHalfAngleDegrees}", () => GenerateEyeOutlineSprite(width, height, thickness, gapHalfAngleDegrees));
+
+        private static Sprite CreateChevronSprite(int width, int height, float thickness, bool pointingUp) =>
+            CachedSprite($"Chevron {width} {height} {thickness} {pointingUp}", () => GenerateChevronSprite(width, height, thickness, pointingUp));
+
+        private static Sprite CreateDomeOutlineSprite(int size, float thickness) =>
+            CachedSprite($"DomeOutline {size} {thickness}", () => GenerateDomeOutlineSprite(size, thickness));
+
+        private static Sprite CreateDiamondOutlineSprite(int size, float thickness) =>
+            CachedSprite($"DiamondOutline {size} {thickness}", () => GenerateDiamondOutlineSprite(size, thickness));
+
+        private static Sprite CreateTriangleSprite(int width, int height) =>
+            CachedSprite($"Triangle {width} {height}", () => GenerateTriangleSprite(width, height));
+
+        private static Sprite GenerateRingSprite(int size, float thickness)
         {
             Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -2159,14 +2384,14 @@ namespace TraditionalRWR
             return Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
         }
 
-        // Same ring-with-anti-aliased-edges technique as CreateRingSprite,
+        // Same ring-with-anti-aliased-edges technique as GenerateRingSprite,
         // but only fills in division 0's own slice (0 to 360/divisionCount
         // degrees -- for divisionCount=4 that's quadrant 0/NE, matching
         // GetQuadrantIndex's own convention) -- the other divisions reuse
         // this same sprite rotated around rather than each getting their
         // own texture. Same Atan2(x, y) bearing convention as
         // BearingToDirection (0 degrees = up).
-        private static Sprite CreateArcSegmentSprite(int size, float thickness, int divisionCount)
+        private static Sprite GenerateArcSegmentSprite(int size, float thickness, int divisionCount)
         {
             float divisionSpan = 360f / divisionCount;
             Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
@@ -2212,7 +2437,7 @@ namespace TraditionalRWR
             return Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
         }
 
-        private static Sprite CreateRoundedRectSprite(int width, int height, float cornerRadius, Color fillColor)
+        private static Sprite GenerateRoundedRectSprite(int width, int height, float cornerRadius, Color fillColor)
         {
             Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -2242,7 +2467,7 @@ namespace TraditionalRWR
             return Sprite.Create(texture, new Rect(0f, 0f, width, height), new Vector2(0.5f, 0.5f));
         }
 
-        // Shared by CreateRectFrameSprite and CreateHiLoBorderHalfSprite --
+        // Shared by GenerateRectFrameSprite and GenerateHiLoBorderHalfSprite --
         // signed distance from (px, py) (pixel center relative to the box's
         // own center) to a rounded rect's outline, converted to a border-band
         // alpha. Kept as one function so a future tweak to the border
@@ -2260,10 +2485,10 @@ namespace TraditionalRWR
         }
 
         // Hollow rounded-rect outline -- same signed-distance shape as
-        // CreateRoundedRectSprite, but alpha comes from a band around the
+        // GenerateRoundedRectSprite, but alpha comes from a band around the
         // zero-distance contour (|dist| within half the border thickness)
         // instead of "inside the shape", so only the border rasterizes.
-        private static Sprite CreateRectFrameSprite(int width, int height, float cornerRadius, float thickness)
+        private static Sprite GenerateRectFrameSprite(int width, int height, float cornerRadius, float thickness)
         {
             Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -2311,7 +2536,7 @@ namespace TraditionalRWR
         // every other sprite in this file uses a soft/anti-aliased edge,
         // but that made this specific line read as blurry rather than
         // crisp, so it gets the opposite (aliased) treatment instead.
-        private static Sprite CreateHiLoDiagonalSprite(int width, int height, float thickness)
+        private static Sprite GenerateHiLoDiagonalSprite(int width, int height, float thickness)
         {
             Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
             texture.filterMode = FilterMode.Point;
@@ -2332,16 +2557,16 @@ namespace TraditionalRWR
             return Sprite.Create(texture, new Rect(0f, 0f, width, height), new Vector2(0.5f, 0.5f));
         }
 
-        // Same rounded-rect border shape as CreateRectFrameSprite, but only
+        // Same rounded-rect border shape as GenerateRectFrameSprite, but only
         // rasterized on whichever side of the diagonal this half owns, and
         // pulled back an extra HiLoGapMargin from the centerline so the two
         // halves don't touch -- the two halves' sprites still tile together
         // into roughly the original combined outline, just with a visible
         // gap along the shared diagonal edge instead of a seam. That edge
         // itself is deliberately NOT included here at all (see
-        // CreateHiLoDiagonalSprite) so it stays a single neutral static
+        // GenerateHiLoDiagonalSprite) so it stays a single neutral static
         // element regardless of which half is currently lit.
-        private static Sprite CreateHiLoBorderHalfSprite(int width, int height, float cornerRadius, float thickness, bool upperRightHalf)
+        private static Sprite GenerateHiLoBorderHalfSprite(int width, int height, float cornerRadius, float thickness, bool upperRightHalf)
         {
             Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -2371,7 +2596,7 @@ namespace TraditionalRWR
         // Solid filled circle -- used for the compact billboard's iris,
         // which lights up as a plain dot rather than a bordered box like
         // everything else in this file.
-        private static Sprite CreateFilledCircleSprite(int diameter)
+        private static Sprite GenerateFilledCircleSprite(int diameter)
         {
             Texture2D texture = new Texture2D(diameter, diameter, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -2400,7 +2625,7 @@ namespace TraditionalRWR
         // approximation (exact only for a circle, close enough at this size
         // for anti-aliasing purposes) rather than true Euclidean distance,
         // which has no simple closed form for an ellipse.
-        private static Sprite CreateEyeOutlineSprite(int width, int height, float thickness, float gapHalfAngleDegrees)
+        private static Sprite GenerateEyeOutlineSprite(int width, int height, float thickness, float gapHalfAngleDegrees)
         {
             Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -2455,7 +2680,7 @@ namespace TraditionalRWR
         // Open chevron (two line segments meeting at an apex, no closed
         // base) -- pointingUp gives the "^" shape for the HI chevron,
         // otherwise the "v" shape for LO.
-        private static Sprite CreateChevronSprite(int width, int height, float thickness, bool pointingUp)
+        private static Sprite GenerateChevronSprite(int width, int height, float thickness, bool pointingUp)
         {
             Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -2622,7 +2847,18 @@ namespace TraditionalRWR
         private const float ContactBrightSeconds = 5f;
         private const float ContactDarkSeconds = 5f;
         private const float ContactFadeOutSeconds = 0.5f;
+        private const float ContactLifetimeSeconds = ContactBrightSeconds + ContactDarkSeconds + ContactFadeOutSeconds;
         private const float DarkenedAlphaFactor = 0.35f;
+
+        // Rank 0 only: when each emitter was last heard. Rank 0's quadrant
+        // arbitration deletes the losing contacts outright, and they get
+        // re-created on their next ping -- without this, every one of those
+        // re-creations played the "new contact" sound again while the
+        // emitter had never actually gone away. An emitter heard within
+        // ContactLifetimeSeconds (how long its icon would have lasted at
+        // any other rank) plays the normal ping instead.
+        private readonly Dictionary<Unit, float> _rank0LastHeard = new Dictionary<Unit, float>();
+        private readonly List<Unit> _rank0LastHeardExpired = new List<Unit>();
         private static Color ContactColor => Themed(0.95f);
         private static Color TargetedColor => WithOpacity(new Color(ThreatColor.r, ThreatColor.g, ThreatColor.b, 0.95f));
 
@@ -2660,6 +2896,7 @@ namespace TraditionalRWR
             { "CI-22", 0 },   // Cricket
             { "VL-49", 1 },   // Tarantula
             { "UH-90", 1 },   // Ibis
+            { "Q-4D", 1 },    // Hammerhead
             { "SAH-46", 2 },  // Chicane
             { "A-19", 2 },    // Brawler
             { "FS-12", 2 },   // Revoker
@@ -2667,6 +2904,7 @@ namespace TraditionalRWR
             { "KR-67", 3 },   // Ifrit
             { "FS-20", 3 },   // Vortex
             { "EW-25", 4 },   // Medusa
+            { "C-75", 4 },    // Mercator
 
             // Blueprinter addon aircraft (keyed by jsonKey, no useful code).
             { "Aryx_MiG-15", 0 },           // MiG-15 (no radar)
@@ -2851,7 +3089,7 @@ namespace TraditionalRWR
         // Radar sources currently giving the player a "red ping"
         // (e.isTarget, same signal/rank-gating as contact.IsTargeted -- no
         // red-on-lock at Rank 0, so this stays empty there too) but with no
-        // missile launched yet -- WarThunderAudio's Targeting loop, a
+        // missile launched yet -- the Targeting loop (WarThunder, F/A-18), a
         // separate concept from Tracking above. Per-emitter, not edge-
         // triggered-by-missile the way Tracking is: added/removed on every
         // ping based on that ping's own isTarget value (see
@@ -2925,13 +3163,96 @@ namespace TraditionalRWR
 
         // Rank 4's triangle icon always points back at the player, so its
         // rotation is recomputed every frame. Every rank's icon also gets a
-        // line to center (solid, dotted for Rank 4). PERF: line segments
-        // are destroyed/rebuilt every frame rather than pooled -- same
-        // tradeoff as the notch/LOB lines, fine at typical missile counts.
+        // line to center (solid, dotted for Rank 4), redrawn every frame
+        // from a SegmentPool. The lines get their own container right after
+        // _contactsOverlayRoot so they draw on top of every contact (they
+        // used to be re-created as its last child every frame, which had
+        // the same effect).
         private const float ArhLineThickness = 1.5f;
         private const float ArhLineDashLength = 4f;
         private const float ArhLineDashGap = 3f;
-        private readonly List<GameObject> _arhConnectingLines = new List<GameObject>();
+        private RectTransform _arhLineOverlayRoot;
+        private readonly SegmentPool _arhLinePool = new SegmentPool("ArhLineSegment");
+
+        // Shared by every overlay that redraws a set of plain Image segments
+        // (dashes and bars) every frame: the notch lines, the jamming line
+        // of bearing and the ARH missile lines. Those used to Destroy and
+        // re-create every segment GameObject every frame -- on the game's
+        // own HUD canvas, so the whole canvas was rebuilt every frame too.
+        // This keeps the segments and just repositions/re-colors what's
+        // needed each frame, hiding whatever's left over.
+        private sealed class SegmentPool
+        {
+            private readonly string _name;
+            private readonly List<Image> _segments = new List<Image>();
+            private int _used;
+
+            public SegmentPool(string name)
+            {
+                _name = name;
+            }
+
+            public void Begin()
+            {
+                _used = 0;
+            }
+
+            public void Next(RectTransform parent, Vector2 size, Vector2 position, Quaternion rotation, Color color)
+            {
+                Image image = _used < _segments.Count ? _segments[_used] : null;
+                if (image == null)
+                {
+                    GameObject segmentObject = new GameObject(_name, typeof(RectTransform), typeof(Image));
+                    RectTransform newRect = segmentObject.GetComponent<RectTransform>();
+                    newRect.SetParent(parent, false);
+                    newRect.anchorMin = new Vector2(0.5f, 0.5f);
+                    newRect.anchorMax = new Vector2(0.5f, 0.5f);
+                    newRect.pivot = new Vector2(0.5f, 0.5f);
+                    image = segmentObject.GetComponent<Image>();
+                    image.raycastTarget = false;
+                    if (_used < _segments.Count)
+                    {
+                        _segments[_used] = image;
+                    }
+                    else
+                    {
+                        _segments.Add(image);
+                    }
+                }
+
+                RectTransform rect = image.rectTransform;
+                rect.sizeDelta = size;
+                rect.anchoredPosition = position;
+                rect.localRotation = rotation;
+                image.color = color;
+                if (!image.gameObject.activeSelf)
+                {
+                    image.gameObject.SetActive(true);
+                }
+                _used++;
+            }
+
+            // Hides every segment not used this frame.
+            public void End()
+            {
+                for (int i = _used; i < _segments.Count; i++)
+                {
+                    Image image = _segments[i];
+                    if (image != null && image.gameObject.activeSelf)
+                    {
+                        image.gameObject.SetActive(false);
+                    }
+                }
+            }
+
+            // The segments themselves go away with the scope's own
+            // GameObjects on a rebuild; this just forgets them.
+            public void Clear()
+            {
+                _segments.Clear();
+                _used = 0;
+            }
+        }
 
         // --- Jamming -----------------------------------------------------------
         // While an enemy is actively jamming the player (Unit.onJam), the
@@ -2987,6 +3308,10 @@ namespace TraditionalRWR
 
         private void OnJamReceived(Unit.JamEventArgs e)
         {
+            if (_poweredOff)
+            {
+                return;
+            }
             _lastJamTime = Time.unscaledTime;
             _lastJammingUnit = e.jammingUnit;
         }
@@ -3167,71 +3492,37 @@ namespace TraditionalRWR
         // line of bearing, not an evasion heading.
         private void UpdateJamLineOfBearing()
         {
-            foreach (GameObject line in _jamLobLines)
-            {
-                if (line != null)
-                {
-                    Destroy(line);
-                }
-            }
-            _jamLobLines.Clear();
+            _jamLobPool.Begin();
 
             bool showLob = _currentRwrQuality >= 3 && IsCurrentlyJammed();
-            if (!showLob || _lastJammingUnit == null || _jamLobOverlayRoot == null || _playerAircraft == null)
+            if (showLob && _lastJammingUnit != null && _jamLobOverlayRoot != null && _playerAircraft != null)
             {
-                return;
+                float bearing = GetBearingForWorldPosition(_lastJammingUnit.transform.position);
+                Vector2 direction = BearingToDirection(bearing);
+                Quaternion rotation = Quaternion.Euler(0f, 0f, -bearing);
+                Vector2 dashSize = new Vector2(JamLobLineThickness, JamLobDashLength);
+
+                float pitch = JamLobDashLength + JamLobDashGap;
+                int dashCount = Mathf.Max(1, Mathf.FloorToInt(JamLobLineLength / pitch));
+
+                for (int i = 0; i < dashCount; i++)
+                {
+                    float offset = (i * pitch) + (JamLobDashLength / 2f);
+                    _jamLobPool.Next(_jamLobOverlayRoot, dashSize, direction * offset, rotation, JamLobColor);
+                }
+
+                DrawJamLobXMark(direction * JamLobLineLength);
             }
 
-            float bearing = GetBearingForWorldPosition(_lastJammingUnit.transform.position);
-            Vector2 direction = BearingToDirection(bearing);
-            Quaternion rotation = Quaternion.Euler(0f, 0f, -bearing);
-
-            float pitch = JamLobDashLength + JamLobDashGap;
-            int dashCount = Mathf.Max(1, Mathf.FloorToInt(JamLobLineLength / pitch));
-
-            for (int i = 0; i < dashCount; i++)
-            {
-                float offset = (i * pitch) + (JamLobDashLength / 2f);
-
-                GameObject dashObject = new GameObject("JamLobDash", typeof(RectTransform), typeof(Image));
-                RectTransform rect = dashObject.GetComponent<RectTransform>();
-                rect.SetParent(_jamLobOverlayRoot, false);
-                rect.anchorMin = new Vector2(0.5f, 0.5f);
-                rect.anchorMax = new Vector2(0.5f, 0.5f);
-                rect.pivot = new Vector2(0.5f, 0.5f);
-                rect.sizeDelta = new Vector2(JamLobLineThickness, JamLobDashLength);
-                rect.anchoredPosition = direction * offset;
-                rect.localRotation = rotation;
-
-                Image dashImage = dashObject.GetComponent<Image>();
-                dashImage.color = JamLobColor;
-                dashImage.raycastTarget = false;
-
-                _jamLobLines.Add(dashObject);
-            }
-
-            CreateJamLobXMark(direction * JamLobLineLength);
+            _jamLobPool.End();
         }
 
-        private void CreateJamLobXMark(Vector2 position)
+        private void DrawJamLobXMark(Vector2 position)
         {
+            Vector2 barSize = new Vector2(JamLobXThickness, JamLobXSize);
             for (int i = 0; i < 2; i++)
             {
-                GameObject barObject = new GameObject("JamLobX", typeof(RectTransform), typeof(Image));
-                RectTransform rect = barObject.GetComponent<RectTransform>();
-                rect.SetParent(_jamLobOverlayRoot, false);
-                rect.anchorMin = new Vector2(0.5f, 0.5f);
-                rect.anchorMax = new Vector2(0.5f, 0.5f);
-                rect.pivot = new Vector2(0.5f, 0.5f);
-                rect.sizeDelta = new Vector2(JamLobXThickness, JamLobXSize);
-                rect.anchoredPosition = position;
-                rect.localRotation = Quaternion.Euler(0f, 0f, i == 0 ? 45f : -45f);
-
-                Image image = barObject.GetComponent<Image>();
-                image.color = JamLobColor;
-                image.raycastTarget = false;
-
-                _jamLobLines.Add(barObject);
+                _jamLobPool.Next(_jamLobOverlayRoot, barSize, position, Quaternion.Euler(0f, 0f, i == 0 ? 45f : -45f), JamLobColor);
             }
         }
 
@@ -3278,6 +3569,10 @@ namespace TraditionalRWR
                 // over airframes that would normally roll randomly.
                 _currentRwrQuality = overrideQuality;
             }
+            else if (CustomRwr.TryGetDefaultRank(_playerAircraft.definition, out int customQuality))
+            {
+                _currentRwrQuality = customQuality;
+            }
             else if (TryGetByCodeOrJsonKey(ProbabilisticRwrQuality, _playerAircraft.definition, out (int Quality, float Weight)[] options))
             {
                 _currentRwrQuality = RollWeightedQuality(options);
@@ -3287,8 +3582,7 @@ namespace TraditionalRWR
                 _currentRwrQuality = quality;
             }
             ApplyOverlayVisibility();
-            ShowSplashScreen();
-            StartWarningPanelStartupSequence();
+            BeginPowerDecision();
 
             WriteDebug($"Subscribed to onRadarWarning for aircraft '{_playerAircraft.name}', RWR quality={_currentRwrQuality}.");
         }
@@ -3363,6 +3657,7 @@ namespace TraditionalRWR
             }
 
             _contacts.Clear();
+            _rank0LastHeard.Clear();
             _sarhThreatCounts.Clear();
             _sarhSourceByMissile.Clear();
             _sarhMissileContacts.Clear();
@@ -3442,12 +3737,13 @@ namespace TraditionalRWR
             }
 
             _contacts.Clear();
+            _rank0LastHeard.Clear();
             _sarhThreatCounts.Clear();
             _sarhSourceByMissile.Clear();
             _sarhMissileContacts.Clear();
             _arhMissileContacts.Clear();
             _irMissileContacts.Clear();
-            _arhConnectingLines.Clear();
+            _arhLinePool.Clear();
             _jamGhostContacts.Clear();
             _lastJamTime = float.NegativeInfinity;
             _nextJamBatchTime = 0f;
@@ -3469,6 +3765,10 @@ namespace TraditionalRWR
             _missileWarningCheckedAircraft = null;
             _built = false;
             _scopeRoot = null;
+            _scopeContentRoot = null;
+            _scopeContentGroup = null;
+            _poweredOff = false;
+            _powerDecisionPending = false;
             _normalOverlayRoot = null;
             _rank0OverlayRoot = null;
             _rank2TicksOverlayRoot = null;
@@ -3496,16 +3796,17 @@ namespace TraditionalRWR
             _boltstrikeLastPing = float.NegativeInfinity;
             _rank2TickImages.Clear();
             _rank4NotchOverlayRoot = null;
-            _rank4NotchLines.Clear();
+            _rank4NotchPool.Clear();
             _rank4IrOverlayRoot = null;
             Array.Clear(_rank4IrArcImages, 0, _rank4IrArcImages.Length);
             _rank4IrRingVisible = false;
             _jamLobOverlayRoot = null;
-            _jamLobLines.Clear();
+            _jamLobPool.Clear();
             _lastJammingUnit = null;
             _normalInnerElements = null;
             _rank0InnerElements = null;
             _contactsOverlayRoot = null;
+            _arhLineOverlayRoot = null;
             _priorityDiamondImage = null;
             _splashOverlayRoot = null;
             _splashTitleText = null;
@@ -3637,6 +3938,11 @@ namespace TraditionalRWR
         {
             try
             {
+                if (_poweredOff)
+                {
+                    return;
+                }
+
                 Missile missile = e.missile;
                 if (missile == null)
                 {
@@ -3691,7 +3997,7 @@ namespace TraditionalRWR
                         // Remembered so OnMissileWarningEnded decrements this
                         // exact unit rather than re-resolving (see field comment).
                         _sarhSourceByMissile[missile] = sarhSourceUnit;
-                        // WarThunderAudio: a confirmed SARH launch transfers
+                        // Targeting-loop packs: a confirmed SARH launch transfers
                         // this source from the Targeting loop to the
                         // Tracking loop -- RegisterRadarGuidedTracking just
                         // below starts Tracking, so this is the "stop
@@ -3726,7 +4032,10 @@ namespace TraditionalRWR
                     _irMissileContacts.Add(missile);
                 }
 
-                WriteDebug($"Missile warning ON: {missile.name} seekerType={(seeker != null ? seeker.GetType().Name : "null")} owner={(missile.owner != null ? missile.owner.name : "null")}");
+                if (DevToolsEnabled)
+                {
+                    WriteDebug($"Missile warning ON: {missile.name} seekerType={(seeker != null ? seeker.GetType().Name : "null")} owner={(missile.owner != null ? missile.owner.name : "null")}");
+                }
             }
             catch (Exception ex)
             {
@@ -3889,17 +4198,10 @@ namespace TraditionalRWR
 
         private void UpdateArhMissileContacts()
         {
-            foreach (GameObject line in _arhConnectingLines)
-            {
-                if (line != null)
-                {
-                    Destroy(line);
-                }
-            }
-            _arhConnectingLines.Clear();
-
+            _arhLinePool.Begin();
             if (_arhMissileContacts.Count == 0 || _playerAircraft == null)
             {
+                _arhLinePool.End();
                 return;
             }
 
@@ -3987,10 +4289,12 @@ namespace TraditionalRWR
                     // line unconditionally, matching its existing behavior.
                     if (_currentRwrQuality == 4 || contact.HasMissileWarning)
                     {
-                        CreateArhConnectingLine(bearingDegrees, distance);
+                        DrawArhConnectingLine(bearingDegrees, distance);
                     }
                 }
             }
+
+            _arhLinePool.End();
 
             if (stale != null)
             {
@@ -4010,12 +4314,10 @@ namespace TraditionalRWR
             }
         }
 
-        // Solid for every rank but 4, dotted for Rank 4. PERF: rebuilt
-        // fresh each frame per active missile, same tradeoff as the
-        // notch/LOB lines above.
-        private void CreateArhConnectingLine(float bearingDegrees, float distance)
+        // Solid for every rank but 4, dotted for Rank 4.
+        private void DrawArhConnectingLine(float bearingDegrees, float distance)
         {
-            if (_contactsOverlayRoot == null)
+            if (_arhLineOverlayRoot == null)
             {
                 return;
             }
@@ -4026,6 +4328,7 @@ namespace TraditionalRWR
 
             if (_currentRwrQuality == 4)
             {
+                Vector2 dashSize = new Vector2(ArhLineThickness, ArhLineDashLength);
                 float pitch = ArhLineDashLength + ArhLineDashGap;
                 int dashCount = Mathf.Max(1, Mathf.FloorToInt(distance / pitch));
 
@@ -4036,41 +4339,12 @@ namespace TraditionalRWR
                     {
                         break;
                     }
-
-                    GameObject dashObject = new GameObject("ArhConnectingDash", typeof(RectTransform), typeof(Image));
-                    RectTransform rect = dashObject.GetComponent<RectTransform>();
-                    rect.SetParent(_contactsOverlayRoot, false);
-                    rect.anchorMin = new Vector2(0.5f, 0.5f);
-                    rect.anchorMax = new Vector2(0.5f, 0.5f);
-                    rect.pivot = new Vector2(0.5f, 0.5f);
-                    rect.sizeDelta = new Vector2(ArhLineThickness, ArhLineDashLength);
-                    rect.anchoredPosition = direction * offset;
-                    rect.localRotation = rotation;
-
-                    Image dashImage = dashObject.GetComponent<Image>();
-                    dashImage.color = lineColor;
-                    dashImage.raycastTarget = false;
-
-                    _arhConnectingLines.Add(dashObject);
+                    _arhLinePool.Next(_arhLineOverlayRoot, dashSize, direction * offset, rotation, lineColor);
                 }
             }
             else
             {
-                GameObject lineObject = new GameObject("ArhConnectingLine", typeof(RectTransform), typeof(Image));
-                RectTransform lineRect = lineObject.GetComponent<RectTransform>();
-                lineRect.SetParent(_contactsOverlayRoot, false);
-                lineRect.anchorMin = new Vector2(0.5f, 0.5f);
-                lineRect.anchorMax = new Vector2(0.5f, 0.5f);
-                lineRect.pivot = new Vector2(0.5f, 0.5f);
-                lineRect.sizeDelta = new Vector2(ArhLineThickness, distance);
-                lineRect.anchoredPosition = direction * (distance / 2f);
-                lineRect.localRotation = rotation;
-
-                Image lineImage = lineObject.GetComponent<Image>();
-                lineImage.color = lineColor;
-                lineImage.raycastTarget = false;
-
-                _arhConnectingLines.Add(lineObject);
+                _arhLinePool.Next(_arhLineOverlayRoot, new Vector2(ArhLineThickness, distance), direction * (distance / 2f), rotation, lineColor);
             }
         }
 
@@ -4087,29 +4361,23 @@ namespace TraditionalRWR
         // A notch line 90 degrees off the bearing of anything locking the
         // player or any inbound missile (ARH/SARH) -- flying that heading
         // is what actually notches a Doppler-guided threat, unlike a line
-        // pointing straight at it. PERF: rebuilt from scratch every frame
-        // rather than diffed per-threat -- simpler, and fine since the
-        // threat count stays small.
+        // pointing straight at it. Redrawn every frame from _rank4NotchPool.
         private void UpdateRank4NotchLines()
         {
-            foreach (GameObject line in _rank4NotchLines)
+            _rank4NotchPool.Begin();
+            if (_rank4NotchOverlayRoot != null)
             {
-                if (line != null)
-                {
-                    Destroy(line);
-                }
+                DrawRank4NotchLines();
             }
-            _rank4NotchLines.Clear();
+            _rank4NotchPool.End();
+        }
 
-            if (_rank4NotchOverlayRoot == null)
-            {
-                return;
-            }
-
+        private void DrawRank4NotchLines()
+        {
             // ApplyOverlayVisibility() only runs at scope build time and on
             // an actual aircraft swap -- it never re-fires when
             // NotchLineOnAllRanks changes live in ConfigManager. Without
-            // this, flipping that toggle mid-flight would create the dash/
+            // this, flipping that toggle mid-flight would draw the dash/
             // arc line segments below just fine, but parent them under a
             // GameObject that's still inactive from the last time
             // visibility was computed, so they'd silently not render until
@@ -4143,7 +4411,7 @@ namespace TraditionalRWR
                 bool isSarhThreat = _sarhThreatCounts.ContainsKey(emitter);
                 if (isLockingTarget || isSarhThreat)
                 {
-                    CreateRank4NotchLine(Rank4NotchBearing(GetBearingForWorldPosition(emitter.transform.position)), flashColor);
+                    DrawRank4NotchLine(Rank4NotchBearing(GetBearingForWorldPosition(emitter.transform.position)), flashColor);
                 }
             }
 
@@ -4151,15 +4419,16 @@ namespace TraditionalRWR
             {
                 if (kvp.Key != null)
                 {
-                    CreateRank4NotchLine(Rank4NotchBearing(GetBearingForWorldPosition(kvp.Key.transform.position)), flashColor);
+                    DrawRank4NotchLine(Rank4NotchBearing(GetBearingForWorldPosition(kvp.Key.transform.position)), flashColor);
                 }
             }
         }
 
-        private void CreateRank4NotchLine(float bearingDegrees, Color color)
+        private void DrawRank4NotchLine(float bearingDegrees, Color color)
         {
             Vector2 direction = BearingToDirection(bearingDegrees);
             Quaternion rotation = Quaternion.Euler(0f, 0f, -bearingDegrees);
+            Vector2 dashSize = new Vector2(Rank4NotchLineThickness, Rank4NotchDashLength);
 
             float pitch = Rank4NotchDashLength + Rank4NotchDashGap;
             int dashCount = Mathf.Max(1, Mathf.FloorToInt(Rank4NotchLineLength / pitch));
@@ -4167,43 +4436,15 @@ namespace TraditionalRWR
             for (int i = 0; i < dashCount; i++)
             {
                 float offset = (i * pitch) + (Rank4NotchDashLength / 2f);
-
-                GameObject dashObject = new GameObject("Rank4NotchDash", typeof(RectTransform), typeof(Image));
-                RectTransform rect = dashObject.GetComponent<RectTransform>();
-                rect.SetParent(_rank4NotchOverlayRoot, false);
-                rect.anchorMin = new Vector2(0.5f, 0.5f);
-                rect.anchorMax = new Vector2(0.5f, 0.5f);
-                rect.pivot = new Vector2(0.5f, 0.5f);
-                rect.sizeDelta = new Vector2(Rank4NotchLineThickness, Rank4NotchDashLength);
-                rect.anchoredPosition = direction * offset;
-                rect.localRotation = rotation;
-
-                Image dashImage = dashObject.GetComponent<Image>();
-                dashImage.color = color;
-                dashImage.raycastTarget = false;
-
-                _rank4NotchLines.Add(dashObject);
+                _rank4NotchPool.Next(_rank4NotchOverlayRoot, dashSize, direction * offset, rotation, color);
             }
 
             // Small bar at the ring where the dotted line arrives. Long-X/
             // thin-Y, the opposite axes from the dashes above (long-Y/
             // thin-X) -- so the same rotation as the dashes keeps it
             // perpendicular to them regardless of the actual bearing.
-            GameObject arcObject = new GameObject("Rank4NotchArc", typeof(RectTransform), typeof(Image));
-            RectTransform arcRect = arcObject.GetComponent<RectTransform>();
-            arcRect.SetParent(_rank4NotchOverlayRoot, false);
-            arcRect.anchorMin = new Vector2(0.5f, 0.5f);
-            arcRect.anchorMax = new Vector2(0.5f, 0.5f);
-            arcRect.pivot = new Vector2(0.5f, 0.5f);
-            arcRect.sizeDelta = new Vector2(Rank4NotchArcLength, Rank4NotchArcThickness);
-            arcRect.anchoredPosition = direction * Rank4NotchLineLength;
-            arcRect.localRotation = rotation;
-
-            Image arcImage = arcObject.GetComponent<Image>();
-            arcImage.color = color;
-            arcImage.raycastTarget = false;
-
-            _rank4NotchLines.Add(arcObject);
+            _rank4NotchPool.Next(_rank4NotchOverlayRoot, new Vector2(Rank4NotchArcLength, Rank4NotchArcThickness),
+                direction * Rank4NotchLineLength, rotation, color);
         }
 
         // Tracks whether each ring was left showing anything last frame, so
@@ -4249,6 +4490,9 @@ namespace TraditionalRWR
             }
         }
 
+        // Scratch for UpdateIrWarningRing, reused every frame by both rings.
+        private bool[] _irDivisionThreatened = new bool[8];
+
         // Shared by the Rank 0 (4-division) and Rank 4 (8-division) IR
         // warning rings. Recomputes which division(s) currently have an
         // inbound IR missile every frame (a missile's bearing can drift as
@@ -4266,9 +4510,9 @@ namespace TraditionalRWR
             }
 
             // No IR missile has an active MissileWarning at all -- by far
-            // the common case -- so skip the per-division array allocation/
-            // loop/SetActive calls below entirely rather than paying that
-            // cost every frame for nothing. Only actually touches the
+            // the common case -- so skip the per-division loop/SetActive
+            // calls below entirely rather than paying that cost every
+            // frame for nothing. Only actually touches the
             // Images once, the frame the last threat clears, rather than
             // repeating no-op SetActive(false) calls forever afterward.
             bool relevant = _currentRwrQuality == targetRank && _playerAircraft != null && !_splashActive && _irMissileContacts.Count > 0;
@@ -4289,7 +4533,12 @@ namespace TraditionalRWR
 
             int divisionCount = arcImages.Length;
             float divisionSpan = 360f / divisionCount;
-            bool[] divisionThreatened = new bool[divisionCount];
+            if (_irDivisionThreatened.Length < divisionCount)
+            {
+                _irDivisionThreatened = new bool[divisionCount];
+            }
+            bool[] divisionThreatened = _irDivisionThreatened;
+            Array.Clear(divisionThreatened, 0, divisionCount);
             foreach (Missile missile in _irMissileContacts)
             {
                 if (missile == null)
@@ -4389,6 +4638,11 @@ namespace TraditionalRWR
         {
             try
             {
+                if (_poweredOff)
+                {
+                    return;
+                }
+
                 if (e.emitter == null)
                 {
                     return;
@@ -4422,11 +4676,12 @@ namespace TraditionalRWR
                 // all -- they track live SARH-threat state instead (see
                 // RefreshGroundSarhSourcePings(), called from
                 // UpdateRank0CornerIndicators()), not raw radar pings.
-                if (IsTreatedAsShip(e.emitter))
+                ContactKind emitterKind = GetContactKind(e.emitter);
+                if (emitterKind == ContactKind.Ship)
                 {
                     _navalLastPing = Time.unscaledTime;
                 }
-                else if (e.emitter is Aircraft)
+                else if (emitterKind == ContactKind.Air)
                 {
                     _airInterceptLastPing = Time.unscaledTime;
                 }
@@ -4444,7 +4699,22 @@ namespace TraditionalRWR
                 {
                     contact = CreateContact(e.emitter);
                     _contacts[e.emitter] = contact;
-                    WriteDebug($"New contact: {e.emitter.name} ({e.emitter.GetType().Name})");
+                    if (DevToolsEnabled)
+                    {
+                        WriteDebug($"New contact: {e.emitter.name} ({e.emitter.GetType().Name})");
+                    }
+                }
+
+                bool announceNewContact = isNewContact;
+                if (_currentRwrQuality == 0)
+                {
+                    if (isNewContact && _rank0LastHeard.TryGetValue(e.emitter, out float lastHeard)
+                        && Time.unscaledTime - lastHeard <= ContactLifetimeSeconds)
+                    {
+                        announceNewContact = false;
+                    }
+                    _rank0LastHeard[e.emitter] = Time.unscaledTime;
+                    PruneRank0LastHeard();
                 }
 
                 // Custom KaceyTronic audio replaces the vanilla RWR/missile
@@ -4456,9 +4726,9 @@ namespace TraditionalRWR
                 // for this contact's own coloring/sibling order elsewhere.
                 if (!VanillaAudioEnabled)
                 {
-                    if (isNewContact)
+                    if (announceNewContact)
                     {
-                        if (e.emitter is Aircraft && !IsTreatedAsShip(e.emitter))
+                        if (emitterKind == ContactKind.Air)
                         {
                             RWRAudioLogic.PlayNewAir();
                         }
@@ -4478,6 +4748,16 @@ namespace TraditionalRWR
                 }
 
                 contact.LastSeenTime = Time.unscaledTime;
+                // Loadout-dependent designations (see RadarMountDesignations)
+                // can change mid-contact, e.g. a radome getting shot off.
+                if (!isNewContact && contact.Label != null)
+                {
+                    string designation = GetDesignation(e.emitter);
+                    if (contact.Label.text != designation)
+                    {
+                        contact.Label.text = designation;
+                    }
+                }
                 // Rank 0 can't tell a targeting radar apart from a searching
                 // one -- no red-on-lock color change on the scope itself at
                 // that quality. The warning panel's TGT light is a separate
@@ -4488,7 +4768,7 @@ namespace TraditionalRWR
                 contact.BaseColor = contact.IsTargeted ? TargetedColor : ContactColor;
                 SetContactColor(contact, contact.BaseColor);
 
-                // WarThunderAudio's Targeting loop -- same signal/rank-gating
+                // The Targeting loop (WarThunder, F/A-18) -- same signal/rank-gating
                 // as contact.IsTargeted right above, not raw e.isTarget (no
                 // red-on-lock loop at Rank 0 either). A no-op for any pack
                 // without a Targeting concept.
@@ -4549,7 +4829,7 @@ namespace TraditionalRWR
                         Destroy(contact.Group.gameObject);
                     }
 
-                    // WarThunderAudio: a contact going stale (fading off the
+                    // Targeting-loop packs: a contact going stale (fading off the
                     // scope entirely) ends its Targeting loop the same way a
                     // non-red ping or a SARH launch transfer would.
                     if (!VanillaAudioEnabled)
@@ -4872,6 +5152,34 @@ namespace TraditionalRWR
         // dictionary, always visible. Jam ghosts compete on the same terms
         // as real contacts (their SimulatedRangeMeters stands in for real
         // range), since Rank 0's gear can't tell them apart anyway.
+        // Drops emitters not heard for a full contact lifetime (or since
+        // destroyed). Only bothers once the table has grown a bit.
+        private void PruneRank0LastHeard()
+        {
+            if (_rank0LastHeard.Count < 32)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            foreach (KeyValuePair<Unit, float> entry in _rank0LastHeard)
+            {
+                if (entry.Key == null || now - entry.Value > ContactLifetimeSeconds)
+                {
+                    _rank0LastHeardExpired.Add(entry.Key);
+                }
+            }
+            foreach (Unit emitter in _rank0LastHeardExpired)
+            {
+                _rank0LastHeard.Remove(emitter);
+            }
+            _rank0LastHeardExpired.Clear();
+        }
+
+        // Scratch for EnforceRank0QuadrantPriority, refilled per quadrant.
+        private readonly List<Unit> _quadrantUnitContenders = new List<Unit>();
+        private readonly List<JamGhostContact> _quadrantGhostContenders = new List<JamGhostContact>();
+
         private void EnforceRank0QuadrantPriority()
         {
             if (_playerAircraft == null)
@@ -4879,10 +5187,12 @@ namespace TraditionalRWR
                 return;
             }
 
+            List<Unit> unitContenders = _quadrantUnitContenders;
+            List<JamGhostContact> ghostContenders = _quadrantGhostContenders;
             for (int quadrant = 0; quadrant < 4; quadrant++)
             {
-                List<Unit> unitContenders = null;
-                List<JamGhostContact> ghostContenders = null;
+                unitContenders.Clear();
+                ghostContenders.Clear();
                 bool hasThreat = false;
 
                 foreach (KeyValuePair<Unit, TrackedContact> kvp in _contacts)
@@ -4892,10 +5202,6 @@ namespace TraditionalRWR
                         continue;
                     }
 
-                    if (unitContenders == null)
-                    {
-                        unitContenders = new List<Unit>();
-                    }
                     unitContenders.Add(kvp.Key);
 
                     if (_sarhThreatCounts.ContainsKey(kvp.Key))
@@ -4906,20 +5212,13 @@ namespace TraditionalRWR
 
                 foreach (JamGhostContact ghost in _jamGhostContacts)
                 {
-                    if (ghost.Rank0Quadrant != quadrant)
+                    if (ghost.Rank0Quadrant == quadrant)
                     {
-                        continue;
+                        ghostContenders.Add(ghost);
                     }
-
-                    if (ghostContenders == null)
-                    {
-                        ghostContenders = new List<JamGhostContact>();
-                    }
-                    ghostContenders.Add(ghost);
                 }
 
-                int contenderCount = (unitContenders != null ? unitContenders.Count : 0) + (ghostContenders != null ? ghostContenders.Count : 0);
-                if (contenderCount <= 1)
+                if (unitContenders.Count + ghostContenders.Count <= 1)
                 {
                     continue;
                 }
@@ -4942,95 +5241,77 @@ namespace TraditionalRWR
                 if (hasThreat)
                 {
                     float bestRange = float.MaxValue;
-                    if (unitContenders != null)
+                    foreach (Unit candidate in unitContenders)
                     {
-                        foreach (Unit candidate in unitContenders)
+                        float range = Vector3.Distance(candidate.transform.position, _playerAircraft.transform.position);
+                        if (range < bestRange)
                         {
-                            float range = Vector3.Distance(candidate.transform.position, _playerAircraft.transform.position);
-                            if (range < bestRange)
-                            {
-                                bestRange = range;
-                                winnerUnit = candidate;
-                                winnerGhost = null;
-                            }
+                            bestRange = range;
+                            winnerUnit = candidate;
+                            winnerGhost = null;
                         }
                     }
-                    if (ghostContenders != null)
+                    foreach (JamGhostContact candidate in ghostContenders)
                     {
-                        foreach (JamGhostContact candidate in ghostContenders)
+                        if (candidate.SimulatedRangeMeters < bestRange)
                         {
-                            if (candidate.SimulatedRangeMeters < bestRange)
-                            {
-                                bestRange = candidate.SimulatedRangeMeters;
-                                winnerGhost = candidate;
-                                winnerUnit = null;
-                            }
+                            bestRange = candidate.SimulatedRangeMeters;
+                            winnerGhost = candidate;
+                            winnerUnit = null;
                         }
                     }
                 }
                 else
                 {
                     float bestTime = float.NegativeInfinity;
-                    if (unitContenders != null)
-                    {
-                        foreach (Unit candidate in unitContenders)
-                        {
-                            float enteredTime = _contacts[candidate].Rank0QuadrantEnteredTime;
-                            if (enteredTime > bestTime)
-                            {
-                                bestTime = enteredTime;
-                                winnerUnit = candidate;
-                                winnerGhost = null;
-                            }
-                        }
-                    }
-                    if (ghostContenders != null)
-                    {
-                        foreach (JamGhostContact candidate in ghostContenders)
-                        {
-                            if (candidate.Rank0QuadrantEnteredTime > bestTime)
-                            {
-                                bestTime = candidate.Rank0QuadrantEnteredTime;
-                                winnerGhost = candidate;
-                                winnerUnit = null;
-                            }
-                        }
-                    }
-                }
-
-                if (unitContenders != null)
-                {
                     foreach (Unit candidate in unitContenders)
                     {
-                        if (candidate == winnerUnit)
+                        float enteredTime = _contacts[candidate].Rank0QuadrantEnteredTime;
+                        if (enteredTime > bestTime)
                         {
-                            continue;
+                            bestTime = enteredTime;
+                            winnerUnit = candidate;
+                            winnerGhost = null;
                         }
-
-                        TrackedContact loser = _contacts[candidate];
-                        if (loser.Group != null)
+                    }
+                    foreach (JamGhostContact candidate in ghostContenders)
+                    {
+                        if (candidate.Rank0QuadrantEnteredTime > bestTime)
                         {
-                            Destroy(loser.Group.gameObject);
+                            bestTime = candidate.Rank0QuadrantEnteredTime;
+                            winnerGhost = candidate;
+                            winnerUnit = null;
                         }
-                        _contacts.Remove(candidate);
                     }
                 }
 
-                if (ghostContenders != null)
+                foreach (Unit candidate in unitContenders)
                 {
-                    foreach (JamGhostContact candidate in ghostContenders)
+                    if (candidate == winnerUnit)
                     {
-                        if (candidate == winnerGhost)
-                        {
-                            continue;
-                        }
-
-                        if (candidate.Group != null)
-                        {
-                            Destroy(candidate.Group.gameObject);
-                        }
-                        _jamGhostContacts.Remove(candidate);
+                        continue;
                     }
+
+                    TrackedContact loser = _contacts[candidate];
+                    if (loser.Group != null)
+                    {
+                        Destroy(loser.Group.gameObject);
+                    }
+                    _contacts.Remove(candidate);
+                }
+
+                foreach (JamGhostContact candidate in ghostContenders)
+                {
+                    if (candidate == winnerGhost)
+                    {
+                        continue;
+                    }
+
+                    if (candidate.Group != null)
+                    {
+                        Destroy(candidate.Group.gameObject);
+                    }
+                    _jamGhostContacts.Remove(candidate);
                 }
             }
         }
@@ -5040,11 +5321,12 @@ namespace TraditionalRWR
             RectTransform group = CreateContactGroup(_contactsOverlayRoot, "Contact_" + emitter.name, Vector2.zero);
 
             Image[] symbolImages;
-            if (IsTreatedAsShip(emitter))
+            ContactKind kind = GetContactKind(emitter);
+            if (kind == ContactKind.Ship)
             {
                 symbolImages = new[] { CreateBar(group, "ShipSymbol", new Vector2(16f, 2f), new Vector2(0f, ShipSymbolVerticalOffset)) };
             }
-            else if (emitter is Aircraft)
+            else if (kind == ContactKind.Air)
             {
                 symbolImages = BuildChevronSymbol(group, Vector2.zero);
             }
@@ -5179,6 +5461,24 @@ namespace TraditionalRWR
             "AssaultKarrier",
             "FleetKarrier",
         };
+
+        // Single choke point for "is this contact air, sea or ground" --
+        // symbol, new-contact sound, Rank 0 corner lamps and the per-rank
+        // designation tables all go through it. custom_rwr.txt's icontype
+        // wins; otherwise ships (incl. Playable Ships units) first, then
+        // anything Aircraft-typed, then everything else is ground.
+        private static ContactKind GetContactKind(Unit emitter)
+        {
+            if (CustomRwr.TryGetKind(emitter.definition, out ContactKind kind))
+            {
+                return kind;
+            }
+            if (IsTreatedAsShip(emitter))
+            {
+                return ContactKind.Ship;
+            }
+            return emitter is Aircraft ? ContactKind.Air : ContactKind.Ground;
+        }
 
         private static bool IsTreatedAsShip(Unit emitter)
         {
@@ -5331,12 +5631,13 @@ namespace TraditionalRWR
 
         private string GetRank0Designation(Unit emitter)
         {
-            if (IsTreatedAsShip(emitter))
+            ContactKind kind = GetContactKind(emitter);
+            if (kind == ContactKind.Ship)
             {
                 return "SHP";
             }
 
-            if (emitter is Aircraft)
+            if (kind == ContactKind.Air)
             {
                 if (TryGetByCodeOrJsonKey(Rank0AircraftCodeOverrides, emitter.definition, out string aircraftCode))
                 {
@@ -5389,7 +5690,8 @@ namespace TraditionalRWR
 
         private string GetRank1Designation(Unit emitter)
         {
-            if (IsTreatedAsShip(emitter))
+            ContactKind kind = GetContactKind(emitter);
+            if (kind == ContactKind.Ship)
             {
                 if (emitter.definition != null && !string.IsNullOrEmpty(emitter.definition.jsonKey)
                     && ActiveShipCodeOverrides.TryGetValue(emitter.definition.jsonKey, out string shipCode))
@@ -5399,7 +5701,7 @@ namespace TraditionalRWR
                 return "UNK";
             }
 
-            if (emitter is Aircraft)
+            if (kind == ContactKind.Air)
             {
                 if (TryGetByCodeOrJsonKey(Rank1AircraftCodeOverrides, emitter.definition, out string aircraftCode))
                 {
@@ -5416,10 +5718,103 @@ namespace TraditionalRWR
             return "UNK";
         }
 
+        // --- Loadout-dependent designations ----------------------------------
+        // Some airframes read differently depending on which radar mount is
+        // fitted to them. Keyed by aircraft code/jsonKey (same convention as
+        // TryGetByCodeOrJsonKey), then by the fitted WeaponMount's jsonKey.
+        // Only two radar-capable mounts exist as of 0.35: Radar_CJ1 (C-75
+        // Mercator's dorsal AESA radome) and Radome1 (Medusa's radome).
+        // The C-75 has no built-in radar at all, so it only ever appears on
+        // the scope while its radome is fitted.
+        private readonly struct RadarMountDesignation
+        {
+            public readonly string Rank0;
+            public readonly string Rank1;
+            public readonly string Normal;
+
+            public RadarMountDesignation(string rank0, string rank1, string normal)
+            {
+                Rank0 = rank0;
+                Rank1 = rank1;
+                Normal = normal;
+            }
+        }
+
+        private static readonly Dictionary<string, Dictionary<string, RadarMountDesignation>> RadarMountDesignations =
+            new Dictionary<string, Dictionary<string, RadarMountDesignation>>
+        {
+            {
+                "C-75", new Dictionary<string, RadarMountDesignation> // Mercator
+                {
+                    { "Radar_CJ1", new RadarMountDesignation("AEW", "C75", "C75") },
+                }
+            },
+        };
+
+        // Aircraft keeps its built-in radar here and swaps Unit.radar over to
+        // a radar mount's own Radar while one is fitted (Radar.AttachToUnit),
+        // falling back to this one if the mount is destroyed.
+        private static readonly HarmonyLib.AccessTools.FieldRef<Aircraft, TargetDetector> AircraftDefaultRadarRef =
+            HarmonyLib.AccessTools.FieldRefAccess<Aircraft, TargetDetector>("defaultRadar");
+
+        // jsonKey of the radar mount currently driving this aircraft's radar,
+        // or null when it's using its built-in one (or has none). Checks the
+        // live radar rather than just the loadout, so a shot-off radome
+        // stops counting immediately.
+        private static string GetActiveRadarMountKey(Aircraft aircraft)
+        {
+            TargetDetector activeRadar = aircraft.radar;
+            if (activeRadar == null || activeRadar == AircraftDefaultRadarRef(aircraft) || aircraft.loadout == null)
+            {
+                return null;
+            }
+
+            foreach (NuclearOption.SavedMission.Loadout.Mount mount in aircraft.loadout.mounts)
+            {
+                if (mount.WeaponMount != null && mount.WeaponMount.radar)
+                {
+                    return mount.WeaponMount.jsonKey;
+                }
+            }
+            return null;
+        }
+
+        private static bool TryGetRadarMountDesignation(Unit emitter, out RadarMountDesignation designation)
+        {
+            designation = default;
+            if (!(emitter is Aircraft aircraft) || IsTreatedAsShip(emitter)
+                || !TryGetByCodeOrJsonKey(RadarMountDesignations, aircraft.definition, out Dictionary<string, RadarMountDesignation> byMount))
+            {
+                return false;
+            }
+
+            string mountKey = GetActiveRadarMountKey(aircraft);
+            return mountKey != null && byMount.TryGetValue(mountKey, out designation);
+        }
+
         // Only recognized aircraft/ships/ground units show a real code --
         // anything else is unidentified.
         private string GetDesignation(Unit emitter)
         {
+            // User entries from custom_rwr.txt win over everything built in.
+            if (CustomRwr.TryGetName(emitter.definition, _currentRwrQuality, out string customName))
+            {
+                return customName;
+            }
+
+            if (TryGetRadarMountDesignation(emitter, out RadarMountDesignation mountDesignation))
+            {
+                switch (_currentRwrQuality)
+                {
+                    case 0:
+                        return mountDesignation.Rank0;
+                    case 1:
+                        return mountDesignation.Rank1;
+                    default:
+                        return mountDesignation.Normal;
+                }
+            }
+
             if (_currentRwrQuality == 0)
             {
                 return GetRank0Designation(emitter);
@@ -5545,11 +5940,7 @@ namespace TraditionalRWR
             // texture instead would multiply against every later tint
             // (targeting red, dimming, SARH flash) instead of replacing it,
             // producing a muddy wrong color.
-            if (_domeSymbolSprite == null)
-            {
-                _domeSymbolSprite = CreateDomeOutlineSprite(size, 2f);
-            }
-            image.sprite = _domeSymbolSprite;
+            image.sprite = CreateDomeOutlineSprite(size, 2f);
             image.color = ContactColor;
             image.raycastTarget = false;
             return image;
@@ -5559,8 +5950,9 @@ namespace TraditionalRWR
         // pointing back at the player (rotated per-frame in
         // UpdateArhMissileContacts, hence returning its RectTransform).
         // Every other rank: hollow red circle with a red "M". Hue is fixed
-        // (a threat indicator, not a themed element), applied once here
-        // since neither ever gets re-tinted after creation.
+        // (a threat indicator, not a themed element); UpdateArhMissileContacts
+        // re-applies it every frame so live Threat Color/Opacity changes
+        // show up on existing missiles.
         private (RectTransform Transform, Image Symbol, Text Letter) BuildMissileSymbol(RectTransform parent, Vector2 position, string letter)
         {
             Color missileColor = WithOpacity(new Color(ThreatColor.r, ThreatColor.g, ThreatColor.b, 1f));
@@ -5580,11 +5972,7 @@ namespace TraditionalRWR
                 rect.anchoredPosition = position;
 
                 Image image = triangleObject.GetComponent<Image>();
-                if (_missileTriangleSprite == null)
-                {
-                    _missileTriangleSprite = CreateTriangleSprite(triangleWidth, triangleHeight);
-                }
-                image.sprite = _missileTriangleSprite;
+                image.sprite = CreateTriangleSprite(triangleWidth, triangleHeight);
                 image.color = missileColor;
                 image.raycastTarget = false;
 
@@ -5604,11 +5992,7 @@ namespace TraditionalRWR
                 rect.anchoredPosition = position;
 
                 Image image = circleObject.GetComponent<Image>();
-                if (_missileRingSprite == null)
-                {
-                    _missileRingSprite = CreateRingSprite(size, 2.5f);
-                }
-                image.sprite = _missileRingSprite;
+                image.sprite = CreateRingSprite(size, 2.5f);
                 image.color = missileColor;
                 image.raycastTarget = false;
 
@@ -5661,14 +6045,6 @@ namespace TraditionalRWR
             typeof(GridLabels).GetField("defaultFont", BindingFlags.NonPublic | BindingFlags.Instance);
 
         private Font _labelFont;
-        // PERF: these three are always generated with identical params
-        // (color applied separately via Image.color), so they're cached and
-        // reused instead of baking a new Texture2D+Sprite per contact/
-        // ghost/missile spawned -- that would otherwise leak, since
-        // destroying the Image/GameObject doesn't free the texture asset.
-        private Sprite _domeSymbolSprite;
-        private Sprite _missileRingSprite;
-        private Sprite _missileTriangleSprite;
 
         // "Best Font" (Secrets, see Plugin.cs) overrides the map-grid font
         // with Arial -- the objectively correct typeface.
@@ -5755,7 +6131,7 @@ namespace TraditionalRWR
 
         // Outline only: just the curved top arc, open at the bottom. White
         // alpha mask -- callers tint it live via Image.color.
-        private static Sprite CreateDomeOutlineSprite(int size, float thickness)
+        private static Sprite GenerateDomeOutlineSprite(int size, float thickness)
         {
             Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -5793,10 +6169,10 @@ namespace TraditionalRWR
         }
 
         // Hollow diamond outline -- same alpha-mask/anti-aliased-edge
-        // technique as CreateDomeOutlineSprite, just Manhattan (L1) distance
+        // technique as GenerateDomeOutlineSprite, just Manhattan (L1) distance
         // from center instead of Euclidean, which traces a diamond instead
         // of a circle.
-        private static Sprite CreateDiamondOutlineSprite(int size, float thickness)
+        private static Sprite GenerateDiamondOutlineSprite(int size, float thickness)
         {
             Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
@@ -5834,7 +6210,7 @@ namespace TraditionalRWR
         // Thin arrow pointing "up" (bearing 0) -- apex at the top, full
         // width at the bottom. White alpha mask; caller tints it live and
         // rotates it per-frame to keep the apex pointed at the player.
-        private static Sprite CreateTriangleSprite(int width, int height)
+        private static Sprite GenerateTriangleSprite(int width, int height)
         {
             Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;

@@ -13,6 +13,12 @@ namespace TraditionalRWR
     // relying on an importer.
     internal static class WavLoader
     {
+        // Unity 6 added a SetData(ReadOnlySpan<float>, int) overload that a
+        // net472 build can't resolve, so the float[] overload is bound by
+        // reflection instead of called directly.
+        private static readonly MethodInfo SetDataFloatArray =
+            typeof(AudioClip).GetMethod("SetData", new[] { typeof(float[]), typeof(int) });
+
         internal static AudioClip LoadEmbeddedClip(string resourceName, string clipName)
         {
             using (Stream stream = typeof(WavLoader).Assembly.GetManifestResourceStream(resourceName))
@@ -100,7 +106,7 @@ namespace TraditionalRWR
             }
 
             AudioClip clip = AudioClip.Create(clipName, sampleCount / channels, channels, sampleRate, false);
-            clip.SetData(samples, 0);
+            SetDataFloatArray.Invoke(clip, new object[] { samples, 0 });
             return clip;
         }
     }

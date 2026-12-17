@@ -7,7 +7,7 @@ namespace TraditionalRWR
 {
     // Which pack "RWR Audio Pack" (Audio, see Plugin.cs) currently has
     // selected -- BepInEx's ConfigManager renders an enum as a dropdown
-    // automatically. To add a new pack (e.g. F16, F18): clone an existing
+    // automatically. To add a new pack (e.g. F16): clone an existing
     // pack class (KaceyTronicAudio.cs/VTOLVRAudio.cs) for the new one,
     // pointing its EnsureLoaded at its own EmbeddedResource files, add a
     // value here, and register it in RWRAudioLogic.AllPacks below. Nothing
@@ -56,7 +56,7 @@ namespace TraditionalRWR
             public readonly Action StartTracking;
             public readonly Action StopTracking;
             // Targeting is a second, independent loop concept alongside
-            // Tracking -- only WarThunder has one so far (a radar source
+            // Tracking -- WarThunder and F/A-18 have one (a radar source
             // has you targeted/"red ping" but no missile is in the air yet,
             // distinct from an actual radar-guided missile in flight). Null
             // for any pack without one (KaceyTronic/VTOLVR); NotifyTargetingActive
@@ -65,10 +65,10 @@ namespace TraditionalRWR
             public readonly Action StartTargeting;
             public readonly Action StopTargeting;
             // Optional per-frame hook, called from RwrScopeController's own
-            // Update() via RWRAudioLogic.Tick() regardless of which pack is
-            // selected -- null for a pack that doesn't need one (both
-            // existing packs). WarThunder uses this to schedule
-            // LaunchWarning's second play.
+            // Update() via RWRAudioLogic.Tick() for every pack, selected or
+            // not -- null for a pack that doesn't need one (all but
+            // WarThunder, which uses it to schedule LaunchWarning's second
+            // play).
             public readonly Action Tick;
 
             private PackHandlers(
@@ -155,9 +155,9 @@ namespace TraditionalRWR
         private static bool _trackingActive;
 
         // Same idea as _trackingActive above, for the independent Targeting
-        // loop (see PackHandlers.StartTargeting's own comment) -- currently
-        // only meaningful for WarThunder, but tracked generically here the
-        // same way Tracking is, so a future pack with its own Targeting
+        // loop (see PackHandlers.StartTargeting's own comment) -- only
+        // meaningful for packs that have one, but tracked generically here
+        // the same way Tracking is, so a new pack with its own Targeting
         // concept needs no changes to this switchboard.
         //
         // This is the LOGICAL state (is some radar source still targeting
@@ -356,12 +356,18 @@ namespace TraditionalRWR
             }
         }
 
-        // Called once a frame from RwrScopeController.Update(), regardless
-        // of which pack is selected -- a no-op for a pack with no Tick
-        // handler (both existing packs).
+        // Called once a frame from RwrScopeController.Update(). Ticks every
+        // pack, not just the selected one, so anything a pack has scheduled
+        // (WarThunder's LaunchWarning repeat) plays or expires on time --
+        // ticking only the selected pack left a repeat pending after
+        // switching away, which then fired stale whenever that pack was
+        // selected again.
         internal static void Tick()
         {
-            AllPacks[_selectedAudioPack].Tick?.Invoke();
+            foreach (PackHandlers pack in AllPacks.Values)
+            {
+                pack.Tick?.Invoke();
+            }
         }
     }
 }
